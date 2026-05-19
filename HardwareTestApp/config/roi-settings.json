@@ -1,0 +1,90 @@
+{
+  "Devices": {
+    "smoke": {
+      "Mode": "single",
+      "RoiKey": "smokeHeat"
+    },
+    "heat": {
+      "Mode": "single",
+      "RoiKey": "smokeHeat"
+    },
+    "button": {
+      "Mode": "multi",
+      "RoiKey": "button"
+    },
+    "bell": {
+      "Mode": "multi",
+      "RoiKey": "bell"
+    }
+  },
+  "RoiSets": {
+    "smokeHeat": {
+      "Rois": [
+        {
+          "Name": "ROI",
+          "ExpectedColor": "",
+          "X": 1040,
+          "Y": 220,
+          "Width": 200,
+          "Height": 200
+        }
+      ]
+    },
+    "button": {
+      "Rois": [
+        {
+          "Name": "ROI1-BLUE",
+          "ExpectedColor": "Blue",
+          "X": 1170,
+          "Y": 1220,
+          "Width": 150,
+          "Height": 150
+        },
+        {
+          "Name": "ROI2-YELLOW",
+          "ExpectedColor": "Yellow",
+          "X": 1170,
+          "Y": 950,
+          "Width": 150,
+          "Height": 150
+        },
+        {
+          "Name": "ROI3-RED",
+          "ExpectedColor": "Red",
+          "X": 1170,
+          "Y": 750,
+          "Width": 150,
+          "Height": 150
+        }
+      ]
+    },
+    "bell": {
+      "Rois": [
+        {
+          "Name": "ROI1-BLUE",
+          "ExpectedColor": "Blue",
+          "X": 1170,
+          "Y": 1220,
+          "Width": 150,
+          "Height": 150
+        },
+        {
+          "Name": "ROI2-YELLOW",
+          "ExpectedColor": "Yellow",
+          "X": 1170,
+          "Y": 950,
+          "Width": 150,
+          "Height": 150
+        },
+        {
+          "Name": "ROI3-RED",
+          "ExpectedColor": "Red",
+          "X": 1170,
+          "Y": 750,
+          "Width": 150,
+          "Height": 150
+        }
+      ]
+    }
+  }
+}

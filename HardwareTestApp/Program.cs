@@ -10,7 +10,9 @@ using FCT.G6T.HAL.Serial;
 using FCT.G6T.Infrastructure.Camera;
 using FCT.G6T.Infrastructure.Configuration;
 using FCT.G6T.Infrastructure.Logging;
+using FCT.G6T.Infrastructure.Programming;
 using FCT.G6T.Infrastructure.Serial;
+using FCT.G6T.Infrastructure.Automation; // 🆕 RFP Automation
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -42,13 +44,19 @@ namespace FCT.G6T
 
             services.AddSingleton(cameraConfig);
             services.AddSingleton<IComPortProvider, ComPortProvider>();
-            services.AddSingleton<ICameraService>(_ =>
-                new SdkCameraAdapter(TimeSpan.FromSeconds(cameraRuntime.CameraRetryIntervalSeconds), cameraRuntime.FrameBufferSize));
+            services.AddSingleton<ICameraService>(sp =>
+            {
+                var loggerFactory = sp.GetRequiredService<ILoggerFactory>();
+                var logger = loggerFactory.CreateLogger("CameraServiceFactory");
+                return CameraServiceFactory.Create(cameraRuntime, logger);
+            });
             services.AddSingleton<ICameraPreviewAppService, CameraPreviewAppService>();
             services.AddSingleton<ILedDetectionService, LedDetectionService>();
 
             services.AddTransient<ISerialPortWrapper>(_ =>
                 new SerialPortWrapper());
+            services.AddSingleton<ISerialPortProbe, SerialPortProbe>();
+            services.AddSingleton<IFlashComPortService, FlashComPortService>();
             services.AddSingleton<IG6TAdapter>(sp =>
                 new G6TAdapter(
                     sp.GetRequiredService<ISerialPortWrapper>(),
@@ -61,6 +69,12 @@ namespace FCT.G6T
                     sp.GetRequiredService<ILogger<DetectorAdapter>>(),
                     TimeSpan.FromSeconds(serialSettings.DetectorAckTimeoutSeconds),
                     serialSettings.DetectorRetryCount));
+            services.AddSingleton<ILightBellAdapter>(sp =>
+                new LightBellAdapter(
+                    sp.GetRequiredService<ISerialPortWrapper>(),
+                    sp.GetRequiredService<ILogger<LightBellAdapter>>(),
+                    TimeSpan.FromSeconds(serialSettings.DetectorAckTimeoutSeconds),
+                    serialSettings.DetectorRetryCount));
             services.AddSingleton<IQrCodeReaderAdapter>(sp =>
                 new QrCodeReaderAdapter(
                     sp.GetRequiredService<ISerialPortWrapper>(),
@@ -69,6 +83,15 @@ namespace FCT.G6T
                     serialSettings.QrBaudRate));
             services.AddSingleton<IQrCodeScanService, QrCodeScanService>();
             services.AddSingleton<IHardwareTraceService, HardwareTraceService>();
+            services.AddSingleton<IFirmwareProgrammer, StLinkProgrammer>();
+            services.AddSingleton<IFirmwareProgrammer, JLinkProgrammer>();
+            services.AddSingleton<IFirmwareProgrammer, UartBootloaderProgrammer>();
+            services.AddSingleton<IFirmwareProgrammer, UsbDfuProgrammer>();
+            services.AddSingleton<IFirmwareProgrammingService, FirmwareProgrammingService>();
+            services.AddSingleton<IFirmwareProfileProvider>(_ =>
+                new JsonFirmwareProfileProvider(Path.Combine(baseDirectory, "config", "firmware-programming.json")));
+            services.AddSingleton<IRoiSettingsService>(_ =>
+                new JsonRoiSettingsService(Path.Combine(baseDirectory, "config", "roi-settings.json")));
             services.AddSingleton<TestOrchestrator>();
             services.AddSingleton<ISmokeDeviceTestService>(sp =>
                 new SmokeDeviceTestService(
@@ -115,10 +138,29 @@ namespace FCT.G6T
                     TimeSpan.FromSeconds(testTimeouts.LedDetectTimeoutSeconds),
                     TimeSpan.FromSeconds(testTimeouts.ButtonTestTimeoutSeconds),
                     TimeSpan.FromMilliseconds(testTimeouts.LedDetectPollDelayMs)));
+            services.AddSingleton<IBellDeviceTestService>(sp =>
+                new BellDeviceTestService(
+                    sp.GetRequiredService<ILightBellAdapter>(),
+                    sp.GetRequiredService<ILogger<BellDeviceTestService>>(),
+                    serialSettings.DetectorBaudRate,
+                    TimeSpan.FromSeconds(serialSettings.DetectorAckTimeoutSeconds)));
 
             services.AddSingleton<ITestCaseProvider>(_ =>
                 new JsonTestCaseProvider(Path.Combine(baseDirectory, "config")));
             services.AddSingleton<IDeviceTestLogWriter, DeviceTestLogWriter>();
+
+            // ========================================
+            // 🆕 RFP Flash Automation Services
+            // ========================================
+            services.AddSingleton<FCT.G6T.Infrastructure.Automation.WindowsApiWrapper>();
+            services.AddSingleton<IRfpWindowAutomation, FCT.G6T.Infrastructure.Automation.RfpWindowAutomation>();
+            services.AddSingleton<IRfpFlashLedDetectionService, RfpFlashLedDetectionService>();
+            services.AddSingleton<IRfpFlashAutomationService, RfpFlashAutomationService>();
+
+            // Load RFP configuration
+            var rfpConfig = configuration.GetSection("RfpAutomation").Get<RfpAutomationConfig>() ?? new RfpAutomationConfig();
+            services.AddSingleton(Microsoft.Extensions.Options.Options.Create(rfpConfig));
+
             services.AddSingleton<Presentation.Forms.Mainform>();
 
             using var serviceProvider = services.BuildServiceProvider();

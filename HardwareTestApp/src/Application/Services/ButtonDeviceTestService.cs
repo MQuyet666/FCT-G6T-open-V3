@@ -111,7 +111,7 @@ public class ButtonDeviceTestService : IButtonDeviceTestService
         var results = new List<TestStepResult>();
 
         progress?.Report("[STEP] Cấp nguồn: gửi frame tới G6T, chờ ACK 3s");
-        progress?.Report("[STEP] LED ROI Detect: chờ detect đủ màu đỏ + xanh + vàng");
+        progress?.Report("[STEP] LED ROI Detect: chờ detect đủ màu đỏ + xanh + vàng và trạng thái blink");
         progress?.Report("[ROI1][RESET]");
 
         var powerResults = new List<TestStepResult>();
@@ -151,7 +151,7 @@ public class ButtonDeviceTestService : IButtonDeviceTestService
             return results;
         }
 
-        progress?.Report("[STEP] Button Test: gui activate_the_button toi G6T, delay 1s, roi detect ROI3 do");
+        progress?.Report("[STEP] Button Test: gui activate_the_button toi G6T, delay 2s, roi detect ROI3 do blink 3 lan trong 5s");
         TestStepResult? buttonTestResult = null;
         const int maxAttempts = 2; // initial + 1 retry
         for (var attempt = 1; attempt <= maxAttempts; attempt++)
@@ -172,13 +172,13 @@ public class ButtonDeviceTestService : IButtonDeviceTestService
             TestStepResult roi3Result;
             if (activateResult.IsPassed)
             {
-                progress?.Report("[STEP] Button Test: delay 1s truoc khi detect ROI3");
-                await Task.Delay(TimeSpan.FromSeconds(1), ct).ConfigureAwait(false);
+                progress?.Report("[STEP] Button Test: delay 2s truoc khi detect ROI3");
+                await Task.Delay(TimeSpan.FromSeconds(2), ct).ConfigureAwait(false);
 
                 roi3Result = await _ledDetectionService.DetectButtonRoi3RedAsync(
                     roi1,
                     buttonRois,
-                    _ackTimeout,
+                    TimeSpan.FromSeconds(5),
                     _ledDetectPollDelay,
                     progress,
                     ct).ConfigureAwait(false);
@@ -375,6 +375,204 @@ public class ButtonDeviceTestService : IButtonDeviceTestService
     {
         var results = new List<TestStepResult>();
         await SendResetSequenceAsync(results, progress, ct).ConfigureAwait(false);
+        return results;
+    }
+
+    /// <summary>
+    /// Run Button Test and Lora Test only (skip LED Test).
+    /// Used after RFP flash automation has already completed LED Test.
+    /// </summary>
+    public async Task<IReadOnlyList<TestStepResult>> RunButtonAndLoraTestsAsync(
+        string g6tComPort,
+        string detectorComPort,
+        RoiRegion roi1,
+        IReadOnlyList<RoiRegion>? buttonRois = null,
+        IProgress<string>? progress = null,
+        CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(g6tComPort))
+        {
+            throw new ArgumentException("Chưa chọn G6T COM.", nameof(g6tComPort));
+        }
+
+        if (!_g6tAdapter.IsConnected)
+        {
+            await _g6tAdapter.ConnectAsync(g6tComPort, _g6tBaudRate, ct).ConfigureAwait(false);
+            progress?.Report($"[STEP] Kết nối G6T COM: {g6tComPort}");
+        }
+
+        var results = new List<TestStepResult>();
+
+        // ========================================
+        // Button Test
+        // ========================================
+        progress?.Report("[STEP] Button Test: gui activate_the_button toi G6T, delay 2s, roi detect ROI3 do blink 3 lan trong 5s");
+        TestStepResult? buttonTestResult = null;
+        const int maxAttempts = 2;
+        for (var attempt = 1; attempt <= maxAttempts; attempt++)
+        {
+            if (attempt > 1)
+            {
+                progress?.Report($"[INFO] Button Test - retry attempt {attempt}");
+            }
+
+            var activateResult = await ExecuteCommandStepAsync(
+                stepName: "Activate Button ACK",
+                timeout: _ackTimeout,
+                commandFunc: token => _testOrchestrator.ActivateTheButtonAsync(_ackTimeout, token),
+                expectedCommandId: G6TCommandId.ActivateTheButton,
+                progress: progress,
+                ct: ct).ConfigureAwait(false);
+
+            TestStepResult roi3Result;
+            if (activateResult.IsPassed)
+            {
+                progress?.Report("[STEP] Button Test: delay 2s truoc khi detect ROI3");
+                await Task.Delay(TimeSpan.FromSeconds(2), ct).ConfigureAwait(false);
+
+                roi3Result = await _ledDetectionService.DetectButtonRoi3RedAsync(
+                    roi1,
+                    buttonRois,
+                    TimeSpan.FromSeconds(5),
+                    _ledDetectPollDelay,
+                    progress,
+                    ct).ConfigureAwait(false);
+            }
+            else
+            {
+                roi3Result = new TestStepResult
+                {
+                    StepName = "Button ROI3 Red Detect",
+                    IsPassed = false,
+                    Message = "[ACK][FAIL] Button ROI3 Red Detect - skipped because activate ACK failed",
+                };
+            }
+
+            var passed = activateResult.IsPassed && roi3Result.IsPassed;
+            var buttonTestMessage =
+                $"{activateResult.Message}{Environment.NewLine}" +
+                $"{roi3Result.Message}{Environment.NewLine}" +
+                $"[ACK][{(passed ? "PASS" : "FAIL")}] Button Test - Activate ACK={(activateResult.IsPassed ? "PASS" : "FAIL")}, ROI3 Red={(roi3Result.IsPassed ? "PASS" : "FAIL")}";
+
+            buttonTestResult = new TestStepResult
+            {
+                StepName = "Button Test",
+                IsPassed = passed,
+                Message = buttonTestMessage,
+            };
+            progress?.Report(buttonTestMessage);
+
+            results.Add(buttonTestResult);
+
+            if (buttonTestResult.IsPassed)
+            {
+                break;
+            }
+
+            if (attempt < maxAttempts)
+            {
+                try
+                {
+                    await Task.Delay(150, ct).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
+            }
+        }
+
+        if (buttonTestResult is null || !buttonTestResult.IsPassed)
+        {
+            progress?.Report("[STEP] Button Test FAIL.");
+            return results;
+        }
+
+        // ========================================
+        // Calib Set ON
+        // ========================================
+        progress?.Report("[STEP] Calib Set ON: gui frame toi G6T, cho ACK 3s");
+        var calibSetOnResult = await ExecuteCommandStepWithRetryAsync(
+            stepName: "Calib Set ON",
+            timeout: _ackTimeout,
+            commandFunc: token => _testOrchestrator.SetCalibPinAsync(true, token),
+            expectedCommandId: G6TCommandId.SetCalibPin,
+            results: results,
+            progress: progress,
+            ct: ct).ConfigureAwait(false);
+        if (!calibSetOnResult.IsPassed)
+        {
+            return results;
+        }
+
+        // ========================================
+        // UART On
+        // ========================================
+        progress?.Report("[STEP] UART On: gui frame toi G6T, cho ACK 3s");
+        var uartOnCommand = new G6TCommand { CommandId = G6TCommandId.RelayOutput, Data = new byte[] { 0x05, 0x01 } };
+        var uartOnResult = await ExecuteCommandStepWithRetryAsync(
+            stepName: "UART On",
+            timeout: _ackTimeout,
+            commandFunc: token => _g6tAdapter.SendCommandAsync(uartOnCommand, token),
+            expectedCommandId: G6TCommandId.RelayOutput,
+            results: results,
+            progress: progress,
+            ct: ct).ConfigureAwait(false);
+        if (!uartOnResult.IsPassed)
+        {
+            return results;
+        }
+
+        // ========================================
+        // Connect Detector
+        // ========================================
+        if (string.IsNullOrWhiteSpace(detectorComPort))
+        {
+            var message = "[ACK][FAIL] DT COM - Chua chon DT COM.";
+            progress?.Report(message);
+            results.Add(new TestStepResult
+            {
+                StepName = "DT COM",
+                IsPassed = false,
+                Message = message,
+            });
+            return results;
+        }
+
+        if (!_detectorAdapter.IsConnected)
+        {
+            try
+            {
+                await _detectorAdapter.ConnectAsync(detectorComPort, _detectorBaudRate, ct).ConfigureAwait(false);
+                progress?.Report($"[STEP] Ket noi DT COM: {detectorComPort}");
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or HardwareException or UnauthorizedAccessException or IOException)
+            {
+                var message = $"[ACK][FAIL] DT COM - Khong mo duoc {detectorComPort}: {ex.Message}";
+                progress?.Report(message);
+                results.Add(new TestStepResult
+                {
+                    StepName = "DT COM",
+                    IsPassed = false,
+                    Message = message,
+                });
+                return results;
+            }
+        }
+
+        // ========================================
+        // Lora Test
+        // ========================================
+        progress?.Report($"[STEP] Lora Test: gui frame toi DT COM, cho phan hoi {_detectorAckTimeout.TotalSeconds:0.#}s moi lan");
+        var loraResult = await ExecuteDetectorReadStepAsync(
+            stepName: "Lora Test",
+            timeout: _detectorAckTimeout,
+            readFunc: token => _detectorAdapter.ReadLoraAsync(token),
+            validateFunc: response => string.Equals(response.Payload, "1.0.H(\u0001)", StringComparison.Ordinal),
+            progress: progress,
+            ct: ct).ConfigureAwait(false);
+        results.Add(loraResult);
+
         return results;
     }
 

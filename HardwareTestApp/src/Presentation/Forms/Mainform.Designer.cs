@@ -19,8 +19,6 @@ namespace FCT.G6T.Presentation.Forms
         private Panel led_3;
         private Panel led_4;
 
-        private RichTextBox txtLog;
-
         protected override void Dispose(bool disposing)
         {
             if (disposing && (components != null))
@@ -51,7 +49,6 @@ namespace FCT.G6T.Presentation.Forms
             led_2 = new Panel();
             led_3 = new Panel();
             led_4 = new Panel();
-            txtLog = new RichTextBox();
             pnlStatus = new Panel();
             radioButton2 = new RadioButton();
             radioButton3 = new RadioButton();
@@ -66,9 +63,18 @@ namespace FCT.G6T.Presentation.Forms
             groupBox2 = new GroupBox();
             radioButton7 = new RadioButton();
             radioButton9 = new RadioButton();
+            backgroundWorker1 = new System.ComponentModel.BackgroundWorker();
+            groupBox4 = new GroupBox();
+            button5 = new Button();
+            button4 = new Button();
+            textBox1 = new TextBox();
+            txtLog = new RichTextBox();
+            comboBox2 = new ComboBox();
+            button6 = new Button();
             grpTest.SuspendLayout();
             groupBox1.SuspendLayout();
             groupBox2.SuspendLayout();
+            groupBox4.SuspendLayout();
             SuspendLayout();
             // 
             // pnlCamera
@@ -76,12 +82,12 @@ namespace FCT.G6T.Presentation.Forms
             pnlCamera.BorderStyle = BorderStyle.FixedSingle;
             pnlCamera.Location = new Point(14, 12);
             pnlCamera.Name = "pnlCamera";
-            pnlCamera.Size = new Size(600, 408);
+            pnlCamera.Size = new Size(600, 385);
             pnlCamera.TabIndex = 0;
             // 
             // btnStart
             // 
-            btnStart.Location = new Point(189, 506);
+            btnStart.Location = new Point(191, 519);
             btnStart.Name = "btnStart";
             btnStart.Size = new Size(257, 88);
             btnStart.TabIndex = 2;
@@ -98,7 +104,7 @@ namespace FCT.G6T.Presentation.Forms
             // 
             // cbG6tCom
             // 
-            cbG6tCom.Location = new Point(904, 19);
+            cbG6tCom.Location = new Point(639, 12);
             cbG6tCom.Name = "cbG6tCom";
             cbG6tCom.Size = new Size(99, 28);
             cbG6tCom.TabIndex = 7;
@@ -106,7 +112,7 @@ namespace FCT.G6T.Presentation.Forms
             // 
             // lblSerial
             // 
-            lblSerial.Location = new Point(626, 114);
+            lblSerial.Location = new Point(627, 230);
             lblSerial.Name = "lblSerial";
             lblSerial.Size = new Size(100, 23);
             lblSerial.TabIndex = 9;
@@ -115,7 +121,7 @@ namespace FCT.G6T.Presentation.Forms
             // 
             // txtSerial
             // 
-            txtSerial.Location = new Point(717, 111);
+            txtSerial.Location = new Point(718, 227);
             txtSerial.Name = "txtSerial";
             txtSerial.Size = new Size(323, 27);
             txtSerial.TabIndex = 10;
@@ -131,9 +137,9 @@ namespace FCT.G6T.Presentation.Forms
             grpTest.Controls.Add(ledButtonTest);
             grpTest.Controls.Add(ledLoraTest);
             grpTest.Controls.Add(ledReadValueTest);
-            grpTest.Location = new Point(626, 233);
+            grpTest.Location = new Point(628, 349);
             grpTest.Name = "grpTest";
-            grpTest.Size = new Size(600, 187);
+            grpTest.Size = new Size(600, 154);
             grpTest.TabIndex = 11;
             grpTest.TabStop = false;
             grpTest.Text = "Test Results";
@@ -236,21 +242,12 @@ namespace FCT.G6T.Presentation.Forms
             led_4.Size = new Size(200, 100);
             led_4.TabIndex = 0;
             // 
-            // txtLog
-            // 
-            txtLog.Location = new Point(626, 426);
-            txtLog.Name = "txtLog";
-            txtLog.Size = new Size(613, 191);
-            txtLog.TabIndex = 12;
-            txtLog.Text = "Log";
-            txtLog.TextChanged += txtLog_TextChanged;
-            // 
             // pnlStatus
             // 
             pnlStatus.BackColor = Color.Gray;
             pnlStatus.Location = new Point(14, 426);
             pnlStatus.Name = "pnlStatus";
-            pnlStatus.Size = new Size(600, 68);
+            pnlStatus.Size = new Size(600, 77);
             pnlStatus.TabIndex = 1;
             pnlStatus.Paint += pnlStatus_Paint;
             // 
@@ -302,7 +299,7 @@ namespace FCT.G6T.Presentation.Forms
             // 
             // comboBox1
             // 
-            comboBox1.Location = new Point(639, 18);
+            comboBox1.Location = new Point(904, 12);
             comboBox1.Name = "comboBox1";
             comboBox1.Size = new Size(100, 28);
             comboBox1.TabIndex = 20;
@@ -314,7 +311,7 @@ namespace FCT.G6T.Presentation.Forms
             groupBox1.Controls.Add(radioButton5);
             groupBox1.Controls.Add(radioButton3);
             groupBox1.Controls.Add(radioButton4);
-            groupBox1.Location = new Point(626, 144);
+            groupBox1.Location = new Point(627, 260);
             groupBox1.Name = "groupBox1";
             groupBox1.Size = new Size(600, 83);
             groupBox1.TabIndex = 12;
@@ -324,9 +321,9 @@ namespace FCT.G6T.Presentation.Forms
             // 
             // button1
             // 
-            button1.Location = new Point(745, 19);
+            button1.Location = new Point(1019, 12);
             button1.Name = "button1";
-            button1.Size = new Size(122, 26);
+            button1.Size = new Size(122, 34);
             button1.TabIndex = 22;
             button1.Text = "QR Connect";
             button1.UseVisualStyleBackColor = true;
@@ -334,9 +331,9 @@ namespace FCT.G6T.Presentation.Forms
             // 
             // button2
             // 
-            button2.Location = new Point(1009, 18);
+            button2.Location = new Point(745, 8);
             button2.Name = "button2";
-            button2.Size = new Size(122, 28);
+            button2.Size = new Size(122, 34);
             button2.TabIndex = 23;
             button2.Text = "G6T Connect";
             button2.UseVisualStyleBackColor = true;
@@ -346,7 +343,7 @@ namespace FCT.G6T.Presentation.Forms
             // 
             button3.Location = new Point(744, 52);
             button3.Name = "button3";
-            button3.Size = new Size(123, 29);
+            button3.Size = new Size(123, 36);
             button3.TabIndex = 24;
             button3.Text = "DT Connect";
             button3.UseVisualStyleBackColor = true;
@@ -354,7 +351,7 @@ namespace FCT.G6T.Presentation.Forms
             // 
             // btnClear
             // 
-            btnClear.Location = new Point(1145, 588);
+            btnClear.Location = new Point(1133, 588);
             btnClear.Name = "btnClear";
             btnClear.Size = new Size(94, 29);
             btnClear.TabIndex = 25;
@@ -366,9 +363,9 @@ namespace FCT.G6T.Presentation.Forms
             // 
             groupBox2.Controls.Add(radioButton7);
             groupBox2.Controls.Add(radioButton9);
-            groupBox2.Location = new Point(1059, 81);
+            groupBox2.Location = new Point(1047, 198);
             groupBox2.Name = "groupBox2";
-            groupBox2.Size = new Size(168, 57);
+            groupBox2.Size = new Size(181, 56);
             groupBox2.TabIndex = 20;
             groupBox2.TabStop = false;
             groupBox2.Text = "QR";
@@ -398,9 +395,78 @@ namespace FCT.G6T.Presentation.Forms
             radioButton9.UseVisualStyleBackColor = true;
             radioButton9.CheckedChanged += radioButton7_CheckedChanged;
             // 
+            // groupBox4
+            // 
+            groupBox4.Controls.Add(button5);
+            groupBox4.Controls.Add(button4);
+            groupBox4.Controls.Add(textBox1);
+            groupBox4.Location = new Point(638, 94);
+            groupBox4.Name = "groupBox4";
+            groupBox4.Size = new Size(601, 98);
+            groupBox4.TabIndex = 12;
+            groupBox4.TabStop = false;
+            groupBox4.Text = "Flash Code";
+            groupBox4.Enter += groupBox4_Enter;
+            // 
+            // button5
+            // 
+            button5.Location = new Point(409, 41);
+            button5.Name = "button5";
+            button5.Size = new Size(186, 34);
+            button5.TabIndex = 28;
+            button5.Text = "Start";
+            button5.UseVisualStyleBackColor = true;
+            button5.Click += button5_Click;
+            // 
+            // button4
+            // 
+            button4.Location = new Point(335, 41);
+            button4.Name = "button4";
+            button4.Size = new Size(68, 34);
+            button4.TabIndex = 27;
+            button4.Text = "Browse";
+            button4.UseVisualStyleBackColor = true;
+            button4.Click += button4_Click;
+            // 
+            // textBox1
+            // 
+            textBox1.Location = new Point(6, 41);
+            textBox1.Name = "textBox1";
+            textBox1.Size = new Size(323, 27);
+            textBox1.TabIndex = 27;
+            // 
+            // txtLog
+            // 
+            txtLog.Location = new Point(626, 509);
+            txtLog.Name = "txtLog";
+            txtLog.Size = new Size(602, 117);
+            txtLog.TabIndex = 12;
+            txtLog.Text = "Log";
+            txtLog.TextChanged += txtLog_TextChanged;
+            // 
+            // comboBox2
+            // 
+            comboBox2.Location = new Point(904, 53);
+            comboBox2.Name = "comboBox2";
+            comboBox2.Size = new Size(99, 28);
+            comboBox2.TabIndex = 26;
+            // 
+            // button6
+            // 
+            button6.Location = new Point(1019, 54);
+            button6.Name = "button6";
+            button6.Size = new Size(122, 34);
+            button6.TabIndex = 27;
+            button6.Text = "Flash Connect";
+            button6.UseVisualStyleBackColor = true;
+            button6.Click += button6_Click;
+            // 
             // Mainform
             // 
             ClientSize = new Size(1239, 628);
+            Controls.Add(button6);
+            Controls.Add(groupBox4);
+            Controls.Add(comboBox2);
             Controls.Add(groupBox2);
             Controls.Add(button3);
             Controls.Add(button2);
@@ -418,7 +484,7 @@ namespace FCT.G6T.Presentation.Forms
             Controls.Add(grpTest);
             Controls.Add(txtLog);
             Name = "Mainform";
-            Text = "FCT G6T";
+            Text = "FCT G6T - Author : Hoang Minh Quyet";
             Load += Mainform_Load;
             grpTest.ResumeLayout(false);
             grpTest.PerformLayout();
@@ -426,6 +492,8 @@ namespace FCT.G6T.Presentation.Forms
             groupBox1.PerformLayout();
             groupBox2.ResumeLayout(false);
             groupBox2.PerformLayout();
+            groupBox4.ResumeLayout(false);
+            groupBox4.PerformLayout();
             ResumeLayout(false);
             PerformLayout();
         }
@@ -468,6 +536,14 @@ namespace FCT.G6T.Presentation.Forms
         private Button btnClear;
         private GroupBox groupBox2;
         private RadioButton radioButton7;
+        private System.ComponentModel.BackgroundWorker backgroundWorker1;
+        private GroupBox groupBox4;
+        private RichTextBox txtLog;
+        private ComboBox comboBox2;
         private RadioButton radioButton9;
+        private Button button4;
+        private TextBox textBox1;
+        private Button button5;
+        private Button button6;
     }
 }

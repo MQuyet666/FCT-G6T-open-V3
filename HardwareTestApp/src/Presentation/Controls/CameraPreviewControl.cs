@@ -7,13 +7,8 @@ namespace FCT.G6T.Presentation.Controls;
 
 public partial class CameraPreviewControl : UserControl
 {
-    // Edit these values to set initial ROI positions in source camera coordinates.
-    private static readonly Rectangle INITIAL_ROI = new(1040, 220, 200, 200);
-    private static readonly Rectangle INITIAL_BUTTON_ROI1_BLUE = new(1170, 1220, 150, 150);
-    private static readonly Rectangle INITIAL_BUTTON_ROI2_YELLOW = new(1170, 950, 150, 150);
-    private static readonly Rectangle INITIAL_BUTTON_ROI3_RED = new(1170, 750, 150, 150);
-
     private readonly ICameraPreviewAppService _camera;
+    private readonly IRoiSettingsService _roiSettingsService;
     private readonly ConcurrentQueue<Bitmap> _frameBuffer = new();
     private Bitmap? _previousFrame;
     private PictureBox pictureBox = null!;
@@ -27,16 +22,17 @@ public partial class CameraPreviewControl : UserControl
     private Color _roi3Color = Color.Red;
     private bool _roi1Customized;
     private bool _buttonRoiMode;
+    private string _currentDeviceType = "smoke";
     private int _draggedButtonRoiIndex = -1;
     private Point _dragOffsetSource;
 
     // Inject interface � kh�ng new tr?c ti?p adapter
-    public CameraPreviewControl(ICameraPreviewAppService camera)
+    public CameraPreviewControl(ICameraPreviewAppService camera, IRoiSettingsService roiSettingsService)
     {
         InitializeComponent();
         _camera = camera;
-        SetRoi1(INITIAL_ROI);
-        SetButtonRois(new[] { INITIAL_BUTTON_ROI1_BLUE, INITIAL_BUTTON_ROI2_YELLOW, INITIAL_BUTTON_ROI3_RED });
+        _roiSettingsService = roiSettingsService;
+        ApplyDeviceRoiLayout("smoke");
     }
 
     private void InitializeComponent()
@@ -98,6 +94,20 @@ public partial class CameraPreviewControl : UserControl
         pictureBox.Invalidate();
     }
 
+    public void ApplyDeviceRoiLayout(string deviceType)
+    {
+        var layout = _roiSettingsService.GetLayout(deviceType);
+        _currentDeviceType = layout.DeviceType;
+        SetRoi1(layout.SingleRoi);
+
+        if (layout.MultiRois.Count >= 3)
+        {
+            SetButtonRois(layout.MultiRois);
+        }
+
+        SetButtonRoiMode(layout.IsMultiRoi);
+    }
+
     public void SetRoi1Detected(bool detected)
     {
         _roi1Color = detected ? Color.Lime : Color.Red;
@@ -116,7 +126,11 @@ public partial class CameraPreviewControl : UserControl
             // Nếu ROI1 chưa được gán hoặc kích thước nhỏ, tự động gán ROI mặc định đủ lớn
             if (_roi1SegmentRect.Width <= 0 || _roi2SourceRect.Width <= 0 || _roi3SourceRect.Width <= 0)
             {
-                SetButtonRois(new[] { INITIAL_BUTTON_ROI1_BLUE, INITIAL_BUTTON_ROI2_YELLOW, INITIAL_BUTTON_ROI3_RED });
+                var layout = _roiSettingsService.GetLayout(_currentDeviceType);
+                if (layout.MultiRois.Count >= 3)
+                {
+                    SetButtonRois(layout.MultiRois);
+                }
             }
         }
         else
@@ -359,6 +373,11 @@ public partial class CameraPreviewControl : UserControl
         if (_buttonRoiMode)
         {
             UpdateButtonRois();
+            SaveCurrentMultiRois();
+        }
+        else
+        {
+            _roiSettingsService.SaveSingleRoi(_currentDeviceType, _roi1SourceRect);
         }
 
         pictureBox.Invalidate();
@@ -429,6 +448,7 @@ public partial class CameraPreviewControl : UserControl
         _draggedButtonRoiIndex = -1;
         pictureBox.Capture = false;
         pictureBox.Cursor = Cursors.Default;
+        SaveCurrentMultiRois();
     }
 
     private static Rectangle ClampRoiToFrame(Rectangle roi, Size frameSize)
@@ -543,6 +563,13 @@ public partial class CameraPreviewControl : UserControl
                 _roi3SourceRect = roi;
                 break;
         }
+    }
+
+    private void SaveCurrentMultiRois()
+    {
+        _roiSettingsService.SaveMultiRois(
+            _currentDeviceType,
+            new[] { _roi1SegmentRect, _roi2SourceRect, _roi3SourceRect });
     }
 
     private enum ExpectedLedColor

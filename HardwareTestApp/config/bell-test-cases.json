@@ -6,8 +6,8 @@
     "steps": [
       {
         "order": 1,
-        "description": "Read LoRa value",
-        "command": "READ_LORA",
+        "description": "Run GL302A LoRa RF peer production test",
+        "command": "GL302A_RUN_SINGLE_TEST 0x40",
         "expectedLed": "",
         "timeout": 3000,
         "maxRetry": 1
@@ -16,8 +16,8 @@
     "teardown": [
       {
         "order": 1,
-        "description": "Reset LoRa state",
-        "command": "LORA_RESET",
+        "description": "No hardware state is latched by GL302A LoRa RF peer test",
+        "command": "NOOP",
         "expectedLed": "",
         "timeout": 3000,
         "maxRetry": 0

@@ -6,9 +6,9 @@
     "steps": [
       {
         "order": 1,
-        "description": "Enable power and detect red, blue, yellow LEDs in ROI",
+        "description": "Enable power and detect blinking red, blue, yellow LEDs in ROI",
         "command": "POWER_ON_AND_LED_DETECT",
-        "expectedLed": "RED,BLUE,YELLOW",
+        "expectedLed": "RED,BLUE,YELLOW,BLINK",
         "timeout": 5000,
         "maxRetry": 1
       }
@@ -47,9 +47,9 @@
     "steps": [
       {
         "order": 1,
-        "description": "Send activate_the_button and detect red LED in ROI3",
+        "description": "Send activate_the_button, wait 2 seconds, and detect ROI3 red LED blinking 3 times within 5 seconds",
         "command": "ACTIVATE_THE_BUTTON",
-        "expectedLed": "ROI3=RED",
+        "expectedLed": "ROI3=RED_BLINK_3",
         "timeout": 15000,
         "maxRetry": 1
       }

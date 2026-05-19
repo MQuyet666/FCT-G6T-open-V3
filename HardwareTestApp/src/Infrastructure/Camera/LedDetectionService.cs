@@ -130,6 +130,8 @@ public sealed class LedDetectionService : ILedDetectionService
         var roiNames = new[] { "ROI1", "ROI2", "ROI3" };
         var requiredByRoi = new[] { LedColorFlags.Blue, LedColorFlags.Yellow, LedColorFlags.Red };
         var detectedByRoi = new[] { LedColorFlags.None, LedColorFlags.None, LedColorFlags.None };
+        var wasExpectedOnByRoi = new[] { false, false, false };
+        var blinkOffAfterOnByRoi = new[] { false, false, false };
         string? lastSummary = null;
 
         while (!timeoutCts.IsCancellationRequested)
@@ -160,11 +162,20 @@ public sealed class LedDetectionService : ILedDetectionService
             var roiResults = rois.Select(segment => AnalyzeRoiColors(frame, segment)).ToArray();
             for (var i = 0; i < detectedByRoi.Length; i++)
             {
-                detectedByRoi[i] |= roiResults[i] & requiredByRoi[i];
+                var expectedIsOn = roiResults[i].HasFlag(requiredByRoi[i]);
+                if (expectedIsOn)
+                {
+                    detectedByRoi[i] |= requiredByRoi[i];
+                    wasExpectedOnByRoi[i] = true;
+                }
+                else if (wasExpectedOnByRoi[i])
+                {
+                    blinkOffAfterOnByRoi[i] = true;
+                }
             }
 
             var summary = string.Join(", ", roiResults.Select((result, index) =>
-                $"{roiNames[index]}={FormatRoiColors(result)}"));
+                $"{roiNames[index]}={FormatRoiColors(result)} Blink={FormatBlinkState(wasExpectedOnByRoi[index], blinkOffAfterOnByRoi[index])}"));
 
             if (!string.Equals(summary, lastSummary, StringComparison.Ordinal))
             {
@@ -174,9 +185,10 @@ public sealed class LedDetectionService : ILedDetectionService
 
             if (detectedByRoi[0].HasFlag(LedColorFlags.Blue) &&
                 detectedByRoi[1].HasFlag(LedColorFlags.Yellow) &&
-                detectedByRoi[2].HasFlag(LedColorFlags.Red))
+                detectedByRoi[2].HasFlag(LedColorFlags.Red) &&
+                blinkOffAfterOnByRoi.All(blinked => blinked))
             {
-                var passMessage = $"LED ROI Detect: {summary}.";
+                var passMessage = $"LED ROI Detect: {summary}. Blink confirmed.";
                 _logger.LogInformation("{Message}", passMessage);
                 progress?.Report("[ROI1][PASS]");
                 progress?.Report($"[ACK][PASS] LED ROI Detect - {passMessage}");
@@ -198,7 +210,7 @@ public sealed class LedDetectionService : ILedDetectionService
             }
         }
 
-        var failMessage = $"[ACK][FAIL] LED ROI Detect - khong thay dung ROI1=Blue, ROI2=Yellow, ROI3=Red trong {timeout.TotalSeconds:0.#}s. {BuildMissingButtonRoiColors(detectedByRoi)}";
+        var failMessage = $"[ACK][FAIL] LED ROI Detect - khong thay dung ROI1=Blue, ROI2=Yellow, ROI3=Red va trang thai blink trong {timeout.TotalSeconds:0.#}s. {BuildMissingButtonRoiColors(detectedByRoi)} {BuildMissingButtonBlinkStates(blinkOffAfterOnByRoi)}";
         progress?.Report(failMessage);
         return new TestStepResult
         {
@@ -220,6 +232,10 @@ public sealed class LedDetectionService : ILedDetectionService
         timeoutCts.CancelAfter(timeout);
 
         string? lastSummary = null;
+        var previousRed = false;
+        var redBlinkCount = 0;
+        const int requiredRedBlinkCount = 3;
+
         while (!timeoutCts.IsCancellationRequested)
         {
             using var frame = await _cameraPreview.CaptureFrameAsync().ConfigureAwait(false);
@@ -235,16 +251,24 @@ public sealed class LedDetectionService : ILedDetectionService
             }
 
             var roi3Colors = AnalyzeRoiColors(frame, rois[2]);
-            var summary = $"ROI3={FormatRoiColors(roi3Colors)}";
+            var currentRed = roi3Colors.HasFlag(LedColorFlags.Red);
+            if (currentRed && !previousRed)
+            {
+                redBlinkCount++;
+            }
+
+            previousRed = currentRed;
+
+            var summary = $"ROI3={FormatRoiColors(roi3Colors)} Blink={redBlinkCount}/{requiredRedBlinkCount}";
             if (!string.Equals(summary, lastSummary, StringComparison.Ordinal))
             {
                 lastSummary = summary;
                 progress?.Report($"[ROI] {summary}");
             }
 
-            if (roi3Colors.HasFlag(LedColorFlags.Red))
+            if (redBlinkCount >= requiredRedBlinkCount)
             {
-                var passMessage = $"Button ROI3 Red Detect: {summary}.";
+                var passMessage = $"Button ROI3 Red Blink Detect: {summary}.";
                 _logger.LogInformation("{Message}", passMessage);
                 progress?.Report("[ROI3][PASS]");
                 progress?.Report($"[ACK][PASS] Button ROI3 Red Detect - {passMessage}");
@@ -266,7 +290,7 @@ public sealed class LedDetectionService : ILedDetectionService
             }
         }
 
-        var failMessage = $"[ACK][FAIL] Button ROI3 Red Detect - khong thay ROI3=Red trong {timeout.TotalSeconds:0.#}s.";
+        var failMessage = $"[ACK][FAIL] Button ROI3 Red Detect - khong thay ROI3=Red blink 3 lan trong {timeout.TotalSeconds:0.#}s. Blink={redBlinkCount}/{requiredRedBlinkCount}";
         progress?.Report(failMessage);
         return new TestStepResult
         {
@@ -399,6 +423,27 @@ public sealed class LedDetectionService : ILedDetectionService
         return missing.Count == 0 ? "Missing=None" : $"Missing={string.Join(",", missing)}";
     }
 
+    private static string BuildMissingButtonBlinkStates(IReadOnlyList<bool> blinkOffAfterOnByRoi)
+    {
+        var missing = new List<string>();
+        if (!blinkOffAfterOnByRoi[0])
+        {
+            missing.Add("ROI1=BlueBlink");
+        }
+
+        if (!blinkOffAfterOnByRoi[1])
+        {
+            missing.Add("ROI2=YellowBlink");
+        }
+
+        if (!blinkOffAfterOnByRoi[2])
+        {
+            missing.Add("ROI3=RedBlink");
+        }
+
+        return missing.Count == 0 ? "BlinkMissing=None" : $"BlinkMissing={string.Join(",", missing)}";
+    }
+
     private static string FormatRoiColors(LedColorFlags result)
     {
         if (result == LedColorFlags.None)
@@ -428,6 +473,16 @@ public sealed class LedDetectionService : ILedDetectionService
         }
 
         return string.Join("+", colors);
+    }
+
+    private static string FormatBlinkState(bool wasExpectedOn, bool blinkOffAfterOn)
+    {
+        if (blinkOffAfterOn)
+        {
+            return "OK";
+        }
+
+        return wasExpectedOn ? "WaitingOff" : "WaitingOn";
     }
 
     [Flags]

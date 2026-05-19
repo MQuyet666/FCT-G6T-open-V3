@@ -2,6 +2,19 @@
   "version": 3,
   "targets": {
     "net8.0-windows7.0": {
+      "ESPTool/3.0.3": {
+        "type": "package",
+        "dependencies": {
+          "Microsoft.Extensions.Logging": "8.0.0",
+          "System.IO.Ports": "5.0.1"
+        },
+        "compile": {
+          "lib/net8.0/EspDotNet.dll": {}
+        },
+        "runtime": {
+          "lib/net8.0/EspDotNet.dll": {}
+        }
+      },
       "Microsoft.Extensions.Configuration/8.0.0": {
         "type": "package",
         "dependencies": {
@@ -442,6 +455,19 @@
     }
   },
   "libraries": {
+    "ESPTool/3.0.3": {
+      "sha512": "ZxHikP92f7U9fP22YFrYZpMUrUZ+Q7R/KwwQQZBz/5WfqwC1dKMcrLdtzkGW3hBxdyo6o8DbdI8+Jm+eQ9LGZA==",
+      "type": "package",
+      "path": "esptool/3.0.3",
+      "files": [
+        ".nupkg.metadata",
+        ".signature.p7s",
+        "README.md",
+        "esptool.3.0.3.nupkg.sha512",
+        "esptool.nuspec",
+        "lib/net8.0/EspDotNet.dll"
+      ]
+    },
     "Microsoft.Extensions.Configuration/8.0.0": {
       "sha512": "0J/9YNXTMWSZP2p2+nvl8p71zpSwokZXZuJW+VjdErkegAnFdO1XlqtA62SJtgVYHdKu3uPxJHcMR/r35HwFBA==",
       "type": "package",
@@ -1245,6 +1271,7 @@
   },
   "projectFileDependencyGroups": {
     "net8.0-windows7.0": [
+      "ESPTool >= 3.0.3",
       "Microsoft.Extensions.Configuration >= 8.0.0",
       "Microsoft.Extensions.Configuration.Binder >= 8.0.0",
       "Microsoft.Extensions.Configuration.Json >= 8.0.0",
@@ -1287,7 +1314,6 @@
       },
       "frameworks": {
         "net8.0-windows7.0": {
-          "framework": "net8.0-windows7.0",
           "targetAlias": "net8.0-windows",
           "projectReferences": {}
         }
@@ -1306,9 +1332,12 @@
     },
     "frameworks": {
       "net8.0-windows7.0": {
-        "framework": "net8.0-windows7.0",
         "targetAlias": "net8.0-windows",
         "dependencies": {
+          "ESPTool": {
+            "target": "Package",
+            "version": "[3.0.3, )"
+          },
           "Microsoft.Extensions.Configuration": {
             "target": "Package",
             "version": "[8.0.0, )"

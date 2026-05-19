@@ -221,6 +221,62 @@ public class SerialPortWrapper : ISerialPortWrapper
         }
     }
 
+    public async Task<byte[]> ReceiveUntilIdleAsync(TimeSpan idleTimeout, int minimumBytes, CancellationToken ct = default)
+    {
+        var port = _port ?? throw new InvalidOperationException("Serial port chua duoc khoi tao.");
+        if (!port.IsOpen)
+        {
+            throw new HardwareException($"SerialPort {port.PortName} disconnected");
+        }
+
+        if (idleTimeout <= TimeSpan.Zero)
+        {
+            throw new ArgumentOutOfRangeException(nameof(idleTimeout), "Idle timeout phai lon hon 0.");
+        }
+
+        if (minimumBytes < 1)
+        {
+            throw new ArgumentOutOfRangeException(nameof(minimumBytes), "Minimum bytes phai lon hon 0.");
+        }
+
+        await _ioLock.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            using var buffer = new MemoryStream();
+            var lastReadAt = DateTime.UtcNow;
+            while (true)
+            {
+                ct.ThrowIfCancellationRequested();
+
+                if (port.BytesToRead > 0)
+                {
+                    buffer.WriteByte((byte)port.ReadByte());
+                    lastReadAt = DateTime.UtcNow;
+                    continue;
+                }
+
+                if (buffer.Length >= minimumBytes && DateTime.UtcNow - lastReadAt >= idleTimeout)
+                {
+                    return buffer.ToArray();
+                }
+
+                await Task.Delay(5, ct).ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex) when (ex is ObjectDisposedException or InvalidOperationException or IOException)
+        {
+            throw new HardwareException($"SerialPort {port.PortName} disconnected", ex);
+        }
+        finally
+        {
+            _ioLock.Release();
+        }
+    }
+
     public async Task<string> ReceiveLineAsync(CancellationToken ct = default)
     {
         var port = _port ?? throw new InvalidOperationException("Serial port chưa được khởi tạo.");

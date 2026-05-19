@@ -30,13 +30,17 @@ public class OpenCvCameraAdapter : ICameraService, IDisposable
     {
         if (IsRunning) return;
 
+        // OpenCvCameraAdapter dùng cho USB Camera (DirectShow) → ưu tiên UsbDeviceIndex.
+        // Nếu UsbDeviceIndex không được set (mặc định = 0) thì vẫn dùng giá trị 0.
+        var deviceIndex = config.UsbDeviceIndex;
+
         _capture?.Dispose();
-        _capture = new VideoCapture(config.DeviceIndex, VideoCaptureAPIs.DSHOW);
+        _capture = new VideoCapture(deviceIndex, VideoCaptureAPIs.DSHOW);
         if (!_capture.IsOpened())
         {
             _capture.Dispose();
             _capture = null;
-            throw new InvalidOperationException($"Kh�ng th? m? camera v?i DeviceIndex={config.DeviceIndex}.");
+            throw new InvalidOperationException($"Kh�ng th? m? camera v?i UsbDeviceIndex={deviceIndex}.");
         }
 
         _capture.Set(VideoCaptureProperties.FrameWidth, config.Width);

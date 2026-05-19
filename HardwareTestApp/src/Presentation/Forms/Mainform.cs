@@ -19,15 +19,21 @@ namespace FCT.G6T.Presentation.Forms
         private readonly ISmokeDeviceTestService _smokeDeviceTestService;
         private readonly IHeatDeviceTestService _heatDeviceTestService;
         private readonly IButtonDeviceTestService _buttonDeviceTestService;
+        private readonly IBellDeviceTestService _bellDeviceTestService;
         private readonly ITestCaseProvider _testCaseProvider;
         private readonly IHardwareTraceService _hardwareTraceService;
         private readonly IQrCodeScanService _qrCodeScanService;
         private readonly IDeviceTestLogWriter _deviceTestLogWriter;
+        private readonly IFirmwareProgrammingService _firmwareProgrammingService;
+        private readonly IFlashComPortService _flashComPortService;
+        private readonly IRoiSettingsService _roiSettingsService;
+        private readonly IRfpFlashAutomationService _rfpFlashService; // 🆕 RFP Flash Automation
         private CameraPreviewControl _cameraPreview;
         private readonly Dictionary<string, Label> _testStatusLabels = new(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, Panel> _testStatusLeds = new(StringComparer.OrdinalIgnoreCase);
         private string _currentDeviceType = "smoke";
         private bool _isRunningTest;
+        private bool _isFlashing;
         private bool _powerAckPassed;
         private TestFlowStatus? _testFlowStatus;
         private CancellationTokenSource? _testCts;
@@ -53,10 +59,15 @@ namespace FCT.G6T.Presentation.Forms
             _smokeDeviceTestService = null!;
             _heatDeviceTestService = null!;
             _buttonDeviceTestService = null!;
+            _bellDeviceTestService = null!;
             _testCaseProvider = null!;
             _hardwareTraceService = null!;
             _qrCodeScanService = null!;
             _deviceTestLogWriter = null!;
+            _firmwareProgrammingService = null!;
+            _flashComPortService = null!;
+            _roiSettingsService = null!;
+            _rfpFlashService = null!; // 🆕 RFP Flash Automation
             _cameraPreview = null!;
         }
 
@@ -66,10 +77,15 @@ namespace FCT.G6T.Presentation.Forms
             ISmokeDeviceTestService smokeDeviceTestService,
             IHeatDeviceTestService heatDeviceTestService,
             IButtonDeviceTestService buttonDeviceTestService,
+            IBellDeviceTestService bellDeviceTestService,
             ITestCaseProvider testCaseProvider,
             IHardwareTraceService hardwareTraceService,
             IQrCodeScanService qrCodeScanService,
-            IDeviceTestLogWriter deviceTestLogWriter)
+            IDeviceTestLogWriter deviceTestLogWriter,
+            IFirmwareProgrammingService firmwareProgrammingService,
+            IFlashComPortService flashComPortService,
+            IRoiSettingsService roiSettingsService,
+            IRfpFlashAutomationService rfpFlashService) // 🆕 RFP Flash Automation
         {
             InitializeComponent();
 
@@ -78,12 +94,17 @@ namespace FCT.G6T.Presentation.Forms
             _smokeDeviceTestService = smokeDeviceTestService;
             _heatDeviceTestService = heatDeviceTestService;
             _buttonDeviceTestService = buttonDeviceTestService;
+            _bellDeviceTestService = bellDeviceTestService;
             _testCaseProvider = testCaseProvider;
             _hardwareTraceService = hardwareTraceService;
             _qrCodeScanService = qrCodeScanService;
             _deviceTestLogWriter = deviceTestLogWriter;
+            _firmwareProgrammingService = firmwareProgrammingService;
+            _flashComPortService = flashComPortService;
+            _roiSettingsService = roiSettingsService;
+            _rfpFlashService = rfpFlashService; // 🆕 RFP Flash Automation
 
-            _cameraPreview = new CameraPreviewControl(_cameraPreviewService);
+            _cameraPreview = new CameraPreviewControl(_cameraPreviewService, _roiSettingsService);
             _cameraPreview.Dock = DockStyle.Fill;
             pnlCamera.Controls.Add(_cameraPreview);
 
@@ -98,9 +119,11 @@ namespace FCT.G6T.Presentation.Forms
         private ISmokeDeviceTestService ActiveDeviceTestService =>
             _currentDeviceType.Equals("heat", StringComparison.OrdinalIgnoreCase)
                 ? _heatDeviceTestService
-                : _currentDeviceType.Equals("button", StringComparison.OrdinalIgnoreCase)
-                    ? _buttonDeviceTestService
-                    : _smokeDeviceTestService;
+                : _currentDeviceType.Equals("bell", StringComparison.OrdinalIgnoreCase)
+                    ? _bellDeviceTestService
+                    : _currentDeviceType.Equals("button", StringComparison.OrdinalIgnoreCase)
+                        ? _buttonDeviceTestService
+                        : _smokeDeviceTestService;
 
         private void btnClear_Click(object sender, EventArgs e)
         {
@@ -144,13 +167,16 @@ namespace FCT.G6T.Presentation.Forms
 
                 if (!_currentDeviceType.Equals("smoke", StringComparison.OrdinalIgnoreCase) &&
                     !_currentDeviceType.Equals("heat", StringComparison.OrdinalIgnoreCase) &&
+                    !_currentDeviceType.Equals("bell", StringComparison.OrdinalIgnoreCase) &&
                     !_currentDeviceType.Equals("button", StringComparison.OrdinalIgnoreCase))
                 {
-                    AppendLog("Chi ho tro flow START cho dau bao khoi (Smoke), dau bao nhiet (Heat) va nut bam (Button).");
+                    AppendLog("Chi ho tro flow START cho dau bao khoi (Smoke), dau bao nhiet (Heat), chuong den (Bell) va nut bam (Button).");
                     return;
                 }
 
-                if (cbG6tCom.SelectedItem is not string g6tComPort || string.IsNullOrWhiteSpace(g6tComPort))
+                var isBellDevice = _currentDeviceType.Equals("bell", StringComparison.OrdinalIgnoreCase);
+                var g6tComPort = cbG6tCom.SelectedItem as string ?? string.Empty;
+                if (!isBellDevice && string.IsNullOrWhiteSpace(g6tComPort))
                 {
                     AppendLog("Vui long chon G6T COM truoc khi chay test.");
                     return;
@@ -207,12 +233,126 @@ namespace FCT.G6T.Presentation.Forms
                     }
                 }
 
-                var roi1 = ToRoiRegion(_cameraPreview.GetRoi1SourceRect());
-                var buttonRois = _currentDeviceType.Equals("button", StringComparison.OrdinalIgnoreCase)
+                // ========================================
+                // 🆕 RFP FLASH AUTOMATION (Button, Smoke, Heat)
+                // ========================================
+                if (_currentDeviceType is "button" or "smoke" or "heat")
+                {
+                    AppendLog($"[RFP-FLASH] Bắt đầu nạp code RFP cho {_currentDeviceType}...");
+                    
+                    var roi1 = ToRoiRegion(_cameraPreview.GetRoi1SourceRect());
+                    var buttonRois = _currentDeviceType.Equals("button", StringComparison.OrdinalIgnoreCase)
+                        ? _cameraPreview.GetButtonRoiSourceRects().Select(ToRoiRegion).ToList()
+                        : null;
+                    var progress = new Progress<string>(HandleProgressLog);
+                    
+                    var flashResult = await _rfpFlashService.FlashAndVerifyAsync(
+                        _currentDeviceType,
+                        g6tComPort,
+                        roi1,
+                        buttonRois,
+                        progress,
+                        ct).ConfigureAwait(true);
+                    
+                    if (!flashResult.IsSuccess)
+                    {
+                        foreach (var testName in GetCurrentDeviceTestNames())
+                        {
+                            SetTestFailed(testName);
+                        }
+                        
+                        AppendLog($"[RESULT][FAIL] RFP Flash - {flashResult.ErrorMessage}");
+                        AppendLog("=== TEST FLOW DUNG DO FAIL ===");
+                        SetTestFlowStatus(TestFlowStatus.Fail);
+                        return;
+                    }
+                    
+                    // ✅ RFP flash PASS - Mark LED Test as PASS
+                    SetTestPassed("LED Test");
+                    AppendLog("[RFP-FLASH][PASS] Nạp code RFP thành công! LED Test đã PASS.");
+                    AppendLog("[RFP-FLASH] Tiếp tục chạy Button Test và Lora Test...");
+                    
+                    // Create LED Test result for logging
+                    var ledTestResult = new TestStepResult
+                    {
+                        StepName = "LED Test",
+                        IsPassed = true,
+                        Message = "[RFP-FLASH][PASS] LED Test completed via RFP flash automation"
+                    };
+                    var rfpFlashResults = new List<TestStepResult> { ledTestResult };
+                    
+                    // ========================================
+                    // Run Button Test and Lora Test (skip LED Test)
+                    // ========================================
+                    var roi1ForButton = ToRoiRegion(_cameraPreview.GetRoi1SourceRect());
+                    var buttonRoisForButton = _cameraPreview.GetButtonRoiSourceRects().Select(ToRoiRegion).ToList();
+                    var progressForButton = new Progress<string>(HandleProgressLog);
+                    
+                    var buttonLoraResults = await _buttonDeviceTestService.RunButtonAndLoraTestsAsync(
+                        g6tComPort,
+                        detectorComPort,
+                        roi1ForButton,
+                        buttonRoisForButton,
+                        progressForButton,
+                        ct).ConfigureAwait(true);
+                    
+                    var rfpAllStepResults = rfpFlashResults.Concat(buttonLoraResults).ToList();
+                    var rfpFinalStepResults = rfpAllStepResults
+                        .GroupBy(step => step.StepName, StringComparer.OrdinalIgnoreCase)
+                        .Select(group => group.Last())
+                        .ToList();
+
+                    var rfpAllPassed = rfpFinalStepResults.All(step => step.IsPassed);
+                    if (!rfpAllPassed)
+                    {
+                        var firstFailedStep = rfpFinalStepResults.FirstOrDefault(step => !step.IsPassed);
+                        if (firstFailedStep is not null)
+                        {
+                            AppendLog($"[RESULT][FAIL] Buoc loi: {firstFailedStep.StepName} - {ExtractFailReason(firstFailedStep.Message)}");
+                        }
+                    }
+
+                    AppendLog(rfpAllPassed ? "=== TEST FLOW HOAN TAT ===" : "=== TEST FLOW DUNG DO FAIL ===");
+                    SetTestFlowStatus(rfpAllPassed ? TestFlowStatus.Pass : TestFlowStatus.Fail);
+                    
+                    // Send reset sequence
+                    IReadOnlyList<TestStepResult> rfpRestoreResults = Array.Empty<TestStepResult>();
+                    try
+                    {
+                        await Task.Delay(200).ConfigureAwait(true);
+                        rfpRestoreResults = await ActiveDeviceTestService.SendResetAsync(g6tComPort, new Progress<string>(AppendLog), ct).ConfigureAwait(true);
+                    }
+                    catch (TimeoutException ex)
+                    {
+                        AppendLog($"[ERROR] Gui reset that bai: {ex.Message}");
+                    }
+                    catch (InvalidOperationException ex)
+                    {
+                        AppendLog($"[ERROR] Gui reset that bai: {ex.Message}");
+                    }
+                    catch (InvalidDataException ex)
+                    {
+                        AppendLog($"[ERROR] Gui reset that bai: {ex.Message}");
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        AppendLog("[INFO] Test bi huy.");
+                    }
+
+                    await WriteDeviceLogFileAsync(rfpFinalStepResults, rfpRestoreResults, rfpAllPassed, ct).ConfigureAwait(true);
+                    return; // Exit - RFP flash flow complete
+                }
+
+                // ========================================
+                // EXISTING TEST FLOW
+                // ========================================
+                var roi1ForTest = ToRoiRegion(_cameraPreview.GetRoi1SourceRect());
+                var buttonRoisForTest = _currentDeviceType.Equals("button", StringComparison.OrdinalIgnoreCase) ||
+                    _currentDeviceType.Equals("bell", StringComparison.OrdinalIgnoreCase)
                     ? _cameraPreview.GetButtonRoiSourceRects().Select(ToRoiRegion).ToList()
                     : null;
-                var progress = new Progress<string>(HandleProgressLog);
-                var stepResults = await ActiveDeviceTestService.RunStartSequenceAsync(g6tComPort, detectorComPort, roi1, _currentDeviceType, buttonRois, progress, ct).ConfigureAwait(true);
+                var progressForTest = new Progress<string>(HandleProgressLog);
+                var stepResults = await ActiveDeviceTestService.RunStartSequenceAsync(g6tComPort, detectorComPort, roi1ForTest, _currentDeviceType, buttonRoisForTest, progressForTest, ct).ConfigureAwait(true);
 
                 var finalStepResults = stepResults
                     .GroupBy(step => step.StepName, StringComparer.OrdinalIgnoreCase)
@@ -355,7 +495,7 @@ namespace FCT.G6T.Presentation.Forms
             if (radioButton2.Checked)
             {
                 _currentDeviceType = "smoke";
-                _cameraPreview.SetButtonRoiMode(false);
+                _cameraPreview.ApplyDeviceRoiLayout(_currentDeviceType);
                 ShowTestCasesForDevice(_currentDeviceType);
             }
         }
@@ -370,7 +510,7 @@ namespace FCT.G6T.Presentation.Forms
             if (radioButton3.Checked)
             {
                 _currentDeviceType = "heat";
-                _cameraPreview.SetButtonRoiMode(false);
+                _cameraPreview.ApplyDeviceRoiLayout(_currentDeviceType);
                 ShowTestCasesForDevice(_currentDeviceType);
             }
         }
@@ -385,7 +525,7 @@ namespace FCT.G6T.Presentation.Forms
             if (radioButton4.Checked)
             {
                 _currentDeviceType = "bell";
-                _cameraPreview.SetButtonRoiMode(false);
+                _cameraPreview.ApplyDeviceRoiLayout(_currentDeviceType);
                 ShowTestCasesForDevice(_currentDeviceType);
             }
         }
@@ -400,7 +540,7 @@ namespace FCT.G6T.Presentation.Forms
             if (radioButton5.Checked)
             {
                 _currentDeviceType = "button";
-                _cameraPreview.SetButtonRoiMode(true);
+                _cameraPreview.ApplyDeviceRoiLayout(_currentDeviceType);
                 ShowTestCasesForDevice(_currentDeviceType);
             }
         }
@@ -508,23 +648,27 @@ namespace FCT.G6T.Presentation.Forms
             var selectedQrPort = comboBox1.SelectedItem as string;
             var selectedDetectorPort = cbDiCom.SelectedItem as string;
             var selectedG6tPort = cbG6tCom.SelectedItem as string;
+            var selectedFlashPort = comboBox2.SelectedItem as string;
 
             var ports = _comPortProvider.GetAvailableComPorts();
 
             comboBox1.Items.Clear();
             cbDiCom.Items.Clear();
             cbG6tCom.Items.Clear();
+            comboBox2.Items.Clear();
 
             foreach (var port in ports)
             {
                 comboBox1.Items.Add(port); // QR COM
                 cbDiCom.Items.Add(port);   // DT COM
                 cbG6tCom.Items.Add(port);  // G6T COM
+                comboBox2.Items.Add(port);  // Flash COM
             }
 
             RestoreSelectedPort(comboBox1, selectedQrPort);
             RestoreSelectedPort(cbDiCom, selectedDetectorPort);
             RestoreSelectedPort(cbG6tCom, selectedG6tPort);
+            RestoreSelectedPort(comboBox2, selectedFlashPort);
         }
 
         private static void RestoreSelectedPort(ComboBox comboBox, string? previousPort)
@@ -663,7 +807,7 @@ namespace FCT.G6T.Presentation.Forms
             if (message.Equals("[ROI1][PASS]", StringComparison.OrdinalIgnoreCase))
             {
                 _cameraPreview.SetRoi1Detected(true);
-                if (_currentDeviceType.Equals("button", StringComparison.OrdinalIgnoreCase))
+                if (UsesMultiRoiLayout(_currentDeviceType))
                 {
                     _cameraPreview.SetRoi2Detected(true);
                     _cameraPreview.SetRoi3Detected(true);
@@ -672,7 +816,7 @@ namespace FCT.G6T.Presentation.Forms
                 return;
             }
 
-            if (_currentDeviceType.Equals("button", StringComparison.OrdinalIgnoreCase) &&
+            if (UsesMultiRoiLayout(_currentDeviceType) &&
                 message.StartsWith("[ROI]", StringComparison.OrdinalIgnoreCase))
             {
                 UpdateButtonRoiIndicators(message);
@@ -821,6 +965,12 @@ namespace FCT.G6T.Presentation.Forms
             return value
                 .Split('+', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
                 .Any(color => color.Equals(expectedColor, StringComparison.OrdinalIgnoreCase));
+        }
+
+        private static bool UsesMultiRoiLayout(string deviceType)
+        {
+            return deviceType.Equals("button", StringComparison.OrdinalIgnoreCase) ||
+                deviceType.Equals("bell", StringComparison.OrdinalIgnoreCase);
         }
 
         private void UpdateConnectButtonText()
@@ -1278,6 +1428,178 @@ namespace FCT.G6T.Presentation.Forms
         private void radioButton7_CheckedChanged(object sender, EventArgs e)
         {
             UpdateSerialInputState();
+        }
+
+        private void groupBox4_Enter(object sender, EventArgs e)
+        {
+
+        }
+
+        private void button4_Click(object sender, EventArgs e)
+        {
+            using var dialog = new OpenFileDialog
+            {
+                Title = "Chon file flash_args.txt",
+                Filter = "Flash args (flash_args.txt)|flash_args.txt|Text files (*.txt)|*.txt|All files (*.*)|*.*",
+                CheckFileExists = true,
+                Multiselect = false,
+            };
+
+            if (!string.IsNullOrWhiteSpace(textBox1.Text))
+            {
+                var currentPath = textBox1.Text.Trim();
+                var currentDirectory = Path.GetDirectoryName(currentPath);
+                if (!string.IsNullOrWhiteSpace(currentDirectory) && Directory.Exists(currentDirectory))
+                {
+                    dialog.InitialDirectory = currentDirectory;
+                }
+            }
+
+            if (dialog.ShowDialog(this) != DialogResult.OK)
+            {
+                return;
+            }
+
+            textBox1.Text = dialog.FileName;
+            AppendLog($"[FLASH] Da chon file: {dialog.FileName}");
+        }
+
+        private async void button5_Click(object sender, EventArgs e)
+        {
+            if (_isFlashing)
+            {
+                return;
+            }
+
+            if (_isRunningTest)
+            {
+                AppendLog("[FLASH][ERROR] Dang chay test, khong the flash firmware.");
+                return;
+            }
+
+            if (comboBox2.SelectedItem is not string flashComPort || string.IsNullOrWhiteSpace(flashComPort))
+            {
+                AppendLog("[FLASH][ERROR] Vui long chon Flash COM truoc khi nap code.");
+                return;
+            }
+
+            var flashArgsPath = textBox1.Text.Trim();
+            if (string.IsNullOrWhiteSpace(flashArgsPath))
+            {
+                AppendLog("[FLASH][ERROR] Vui long chon file flash_args.txt.");
+                return;
+            }
+
+            if (!File.Exists(flashArgsPath))
+            {
+                AppendLog("[FLASH][ERROR] File flash_args.txt khong ton tai.");
+                return;
+            }
+
+            try
+            {
+                _isFlashing = true;
+                button5.Enabled = false;
+                button4.Enabled = false;
+                button6.Enabled = false;
+                btnStart.Enabled = false;
+                SetDeviceSelectionEnabled(false);
+
+                AppendLog($"[FLASH] Bat dau nap code qua {flashComPort}.");
+                var request = new FirmwareProgrammingRequest
+                {
+                    DeviceType = _currentDeviceType,
+                    FirmwarePath = flashArgsPath,
+                    ProgrammerType = ProgrammerType.UartBootloader,
+                    PortOrProbeId = flashComPort,
+                    EraseBeforeProgram = false,
+                    VerifyAfterProgram = false,
+                    ResetAfterProgram = true,
+                };
+
+                var progress = new Progress<FirmwareProgrammingProgress>(item =>
+                {
+                    if (string.IsNullOrWhiteSpace(item.Message))
+                    {
+                        return;
+                    }
+
+                    AppendLog(item.Percent >= 0
+                        ? $"[FLASH][{item.Percent}%] {item.Message}"
+                        : $"[FLASH] {item.Message}");
+                });
+
+                using var flashCts = new CancellationTokenSource();
+                var result = await _firmwareProgrammingService
+                    .ProgramAsync(request, progress, flashCts.Token)
+                    .ConfigureAwait(true);
+
+                AppendLog(result.IsPassed
+                    ? "[FLASH][PASS] Nap code thanh cong."
+                    : $"[FLASH][FAIL] {result.Message}");
+
+                if (!result.IsPassed)
+                {
+                    foreach (var line in result.LogLines.TakeLast(20))
+                    {
+                        AppendLog($"[FLASH][LOG] {line}");
+                    }
+                }
+            }
+            catch (ArgumentException ex)
+            {
+                AppendLog($"[FLASH][ERROR] {ex.Message}");
+            }
+            catch (InvalidOperationException ex)
+            {
+                AppendLog($"[FLASH][ERROR] {ex.Message}");
+            }
+            catch (IOException ex)
+            {
+                AppendLog($"[FLASH][ERROR] {ex.Message}");
+            }
+            finally
+            {
+                _isFlashing = false;
+                button5.Enabled = true;
+                button4.Enabled = true;
+                button6.Enabled = true;
+                btnStart.Enabled = true;
+                SetDeviceSelectionEnabled(true);
+            }
+        }
+
+        private async void button6_Click(object sender, EventArgs e)
+        {
+            try
+            {
+                if (comboBox2.SelectedItem is not string flashComPort || string.IsNullOrWhiteSpace(flashComPort))
+                {
+                    AppendLog("[FLASH][ERROR] Vui long chon Flash COM.");
+                    return;
+                }
+
+                button6.Enabled = false;
+                AppendLog($"[FLASH] Kiem tra Flash COM: {flashComPort}");
+                await _flashComPortService.CheckAvailableAsync(flashComPort).ConfigureAwait(true);
+                AppendLog($"[FLASH] Flash COM san sang: {flashComPort}");
+            }
+            catch (ArgumentException ex)
+            {
+                AppendLog($"[FLASH][ERROR] {ex.Message}");
+            }
+            catch (InvalidOperationException ex)
+            {
+                AppendLog($"[FLASH][ERROR] {ex.Message}");
+            }
+            catch (OperationCanceledException)
+            {
+                AppendLog("[FLASH] Kiem tra Flash COM bi huy.");
+            }
+            finally
+            {
+                button6.Enabled = true;
+            }
         }
     }
 }

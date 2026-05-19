@@ -1,5 +1,6 @@
 {
   "DeviceIndex": 0,
+  "UsbDeviceIndex": 1,
   "Width": 1280,
   "Height": 720,
   "TargetFps": 30

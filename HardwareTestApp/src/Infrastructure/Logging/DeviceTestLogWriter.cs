@@ -37,12 +37,19 @@ public sealed class DeviceTestLogWriter : IDeviceTestLogWriter
             return Task.FromResult(resultPath);
         }
 
-        AppendPowerOnLog(builder, request.FinalStepResults, request.AllPassed);
-        AppendCommandStepLog(builder, request.FinalStepResults, "Button Test", request.AllPassed ? "BUTTON" : null);
-        AppendCommandStepLog(builder, request.FinalStepResults, "UART On", null, appendBlankLine: false);
-        AppendCommandStepLog(builder, request.FinalStepResults, "Calib Set ON", null);
-        AppendDetectorStepLog(builder, request.FinalStepResults, "Lora Test", includeValue: false, request.AllPassed ? "LORA" : null);
-        AppendDetectorStepLog(builder, request.FinalStepResults, "Read Value Test", includeValue: true, request.AllPassed ? "SENSOR" : null);
+        if (NormalizeDeviceType(request.DeviceType).Equals("bell", StringComparison.OrdinalIgnoreCase))
+        {
+            AppendDetectorStepLog(builder, request.FinalStepResults, "Lora Test", includeValue: false, request.AllPassed ? "LORA" : null);
+        }
+        else
+        {
+            AppendPowerOnLog(builder, request.FinalStepResults, request.AllPassed);
+            AppendCommandStepLog(builder, request.FinalStepResults, "Button Test", request.AllPassed ? "BUTTON" : null);
+            AppendCommandStepLog(builder, request.FinalStepResults, "UART On", null, appendBlankLine: false);
+            AppendCommandStepLog(builder, request.FinalStepResults, "Calib Set ON", null);
+            AppendDetectorStepLog(builder, request.FinalStepResults, "Lora Test", includeValue: false, request.AllPassed ? "LORA" : null);
+            AppendDetectorStepLog(builder, request.FinalStepResults, "Read Value Test", includeValue: true, request.AllPassed ? "SENSOR" : null);
+        }
 
         builder.AppendLine();
         if (!request.AllPassed)
