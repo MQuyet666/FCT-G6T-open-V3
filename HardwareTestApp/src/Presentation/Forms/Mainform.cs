@@ -176,7 +176,7 @@ namespace FCT.G6T.Presentation.Forms
 
                 var isBellDevice = _currentDeviceType.Equals("bell", StringComparison.OrdinalIgnoreCase);
                 var g6tComPort = cbG6tCom.SelectedItem as string ?? string.Empty;
-                if (!isBellDevice && string.IsNullOrWhiteSpace(g6tComPort))
+                if (string.IsNullOrWhiteSpace(g6tComPort))
                 {
                     AppendLog("Vui long chon G6T COM truoc khi chay test.");
                     return;
@@ -239,13 +239,13 @@ namespace FCT.G6T.Presentation.Forms
                 if (_currentDeviceType is "button" or "smoke" or "heat")
                 {
                     AppendLog($"[RFP-FLASH] Bắt đầu nạp code RFP cho {_currentDeviceType}...");
-                    
+
                     var roi1 = ToRoiRegion(_cameraPreview.GetRoi1SourceRect());
                     var buttonRois = _currentDeviceType.Equals("button", StringComparison.OrdinalIgnoreCase)
                         ? _cameraPreview.GetButtonRoiSourceRects().Select(ToRoiRegion).ToList()
                         : null;
                     var progress = new Progress<string>(HandleProgressLog);
-                    
+
                     var flashResult = await _rfpFlashService.FlashAndVerifyAsync(
                         _currentDeviceType,
                         g6tComPort,
@@ -253,25 +253,25 @@ namespace FCT.G6T.Presentation.Forms
                         buttonRois,
                         progress,
                         ct).ConfigureAwait(true);
-                    
+
                     if (!flashResult.IsSuccess)
                     {
                         foreach (var testName in GetCurrentDeviceTestNames())
                         {
                             SetTestFailed(testName);
                         }
-                        
+
                         AppendLog($"[RESULT][FAIL] RFP Flash - {flashResult.ErrorMessage}");
                         AppendLog("=== TEST FLOW DUNG DO FAIL ===");
                         SetTestFlowStatus(TestFlowStatus.Fail);
                         return;
                     }
-                    
+
                     // ✅ RFP flash PASS - Mark LED Test as PASS
                     SetTestPassed("LED Test");
                     AppendLog("[RFP-FLASH][PASS] Nạp code RFP thành công! LED Test đã PASS.");
-                    AppendLog("[RFP-FLASH] Tiếp tục chạy Button Test và Lora Test...");
-                    
+                    AppendLog("[RFP-FLASH] Tiếp tục chạy test...");
+
                     // Create LED Test result for logging
                     var ledTestResult = new TestStepResult
                     {
@@ -280,22 +280,38 @@ namespace FCT.G6T.Presentation.Forms
                         Message = "[RFP-FLASH][PASS] LED Test completed via RFP flash automation"
                     };
                     var rfpFlashResults = new List<TestStepResult> { ledTestResult };
-                    
+
                     // ========================================
-                    // Run Button Test and Lora Test (skip LED Test)
+                    // Run post-flash tests:
+                    //   Button  → RunButtonAndLoraTestsAsync  (ActivateTheButton 0x07 + Lora)
+                    //   Smoke/Heat → RunAfterFlashAsync       (TestButton 0x02 + UART + Calib + Lora + ReadValue)
                     // ========================================
                     var roi1ForButton = ToRoiRegion(_cameraPreview.GetRoi1SourceRect());
                     var buttonRoisForButton = _cameraPreview.GetButtonRoiSourceRects().Select(ToRoiRegion).ToList();
                     var progressForButton = new Progress<string>(HandleProgressLog);
-                    
-                    var buttonLoraResults = await _buttonDeviceTestService.RunButtonAndLoraTestsAsync(
-                        g6tComPort,
-                        detectorComPort,
-                        roi1ForButton,
-                        buttonRoisForButton,
-                        progressForButton,
-                        ct).ConfigureAwait(true);
-                    
+
+                    IReadOnlyList<TestStepResult> buttonLoraResults;
+                    if (_currentDeviceType.Equals("button", StringComparison.OrdinalIgnoreCase))
+                    {
+                        buttonLoraResults = await _buttonDeviceTestService.RunButtonAndLoraTestsAsync(
+                            g6tComPort,
+                            detectorComPort,
+                            roi1ForButton,
+                            buttonRoisForButton,
+                            progressForButton,
+                            ct).ConfigureAwait(true);
+                    }
+                    else
+                    {
+                        // smoke / heat: skip ActivateTheButton, run TestButton(0x02) → UART → Calib → Lora → ReadValue
+                        buttonLoraResults = await ActiveDeviceTestService.RunAfterFlashAsync(
+                            g6tComPort,
+                            detectorComPort,
+                            _currentDeviceType,
+                            progressForButton,
+                            ct).ConfigureAwait(true);
+                    }
+
                     var rfpAllStepResults = rfpFlashResults.Concat(buttonLoraResults).ToList();
                     var rfpFinalStepResults = rfpAllStepResults
                         .GroupBy(step => step.StepName, StringComparer.OrdinalIgnoreCase)
@@ -314,7 +330,7 @@ namespace FCT.G6T.Presentation.Forms
 
                     AppendLog(rfpAllPassed ? "=== TEST FLOW HOAN TAT ===" : "=== TEST FLOW DUNG DO FAIL ===");
                     SetTestFlowStatus(rfpAllPassed ? TestFlowStatus.Pass : TestFlowStatus.Fail);
-                    
+
                     // Send reset sequence
                     IReadOnlyList<TestStepResult> rfpRestoreResults = Array.Empty<TestStepResult>();
                     try
@@ -344,7 +360,7 @@ namespace FCT.G6T.Presentation.Forms
                 }
 
                 // ========================================
-                // EXISTING TEST FLOW
+                // EXISTING TEST FLOW (for devices without flash automation)
                 // ========================================
                 var roi1ForTest = ToRoiRegion(_cameraPreview.GetRoi1SourceRect());
                 var buttonRoisForTest = _currentDeviceType.Equals("button", StringComparison.OrdinalIgnoreCase) ||
@@ -591,6 +607,10 @@ namespace FCT.G6T.Presentation.Forms
 
                 index++;
             }
+
+            // Resize grpTest to fit all test rows
+            var requiredHeight = 25 + testCases.Count * 28 + 15;
+            grpTest.Size = new Size(grpTest.Width, Math.Max(154, requiredHeight));
         }
 
         private IReadOnlyList<string> GetCurrentDeviceTestNames()
@@ -604,15 +624,26 @@ namespace FCT.G6T.Presentation.Forms
         // ================= CLEANUP =================
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
+            // Unsubscribe from events first to prevent new callbacks
             _hardwareTraceService.TraceReceived -= OnHardwareTrace;
             _hardwareTraceService.Stop();
+
+            // Cancel all running async operations
             _testCts?.Cancel();
+
+            // Give async operations a moment to respond to cancellation
+            // This helps prevent queued Progress callbacks from executing after disposal
+            System.Threading.Thread.Sleep(100);
+
             _testCts?.Dispose();
             _testCts = null;
+
             _comPortRefreshTimer.Stop();
             _comPortRefreshTimer.Dispose();
+
             _cameraPreview?.StopPreview();
             (_cameraPreviewService as IDisposable)?.Dispose();
+
             base.OnFormClosing(e);
         }
 
@@ -779,23 +810,50 @@ namespace FCT.G6T.Presentation.Forms
 
         private void AppendLog(string message)
         {
+            // Guard against disposed or closing form
+            if (IsDisposed || Disposing || !IsHandleCreated)
+                return;
+
             if (txtLog.InvokeRequired)
             {
-                txtLog.Invoke(() => AppendLog(message));
+                // Use BeginInvoke to avoid blocking and check disposal again
+                try
+                {
+                    txtLog.BeginInvoke(() => AppendLog(message));
+                }
+                catch (ObjectDisposedException)
+                {
+                    // Form was disposed while queuing the invoke - silently ignore
+                }
                 return;
             }
 
-            var lines = message.Split(new[] { Environment.NewLine }, StringSplitOptions.None);
-            foreach (var line in lines)
-            {
-                txtLog.AppendText($"{DateTime.Now:HH:mm:ss} {line}{Environment.NewLine}");
-            }
+            // Double-check control state on UI thread
+            if (txtLog.IsDisposed || !txtLog.IsHandleCreated)
+                return;
 
-            txtLog.ScrollToCaret();
+            try
+            {
+                var lines = message.Split(new[] { Environment.NewLine }, StringSplitOptions.None);
+                foreach (var line in lines)
+                {
+                    txtLog.AppendText($"{DateTime.Now:HH:mm:ss} {line}{Environment.NewLine}");
+                }
+
+                txtLog.ScrollToCaret();
+            }
+            catch (ObjectDisposedException)
+            {
+                // Control was disposed during operation - silently ignore
+            }
         }
 
         private void HandleProgressLog(string message)
         {
+            // Guard against disposed or closing form
+            if (IsDisposed || Disposing || !IsHandleCreated)
+                return;
+
             if (message.Equals("[ROI1][RESET]", StringComparison.OrdinalIgnoreCase))
             {
                 _cameraPreview.SetRoi1Detected(false);
@@ -854,13 +912,19 @@ namespace FCT.G6T.Presentation.Forms
                     {
                         SetTestRunning("Read Value Test");
                     }
+
+                    // Bell device test steps - set running based on step name
+                    if (_currentDeviceType.Equals("bell", StringComparison.OrdinalIgnoreCase))
+                    {
+                        SetTestRunning(stepNameFull);
+                    }
                 }
             }
 
             // Track ACK status for prerequisite: Power
             if (message.Contains("[ACK][PASS]", StringComparison.OrdinalIgnoreCase))
             {
-                if (message.Contains("C?p ngu?n", StringComparison.OrdinalIgnoreCase) || message.Contains("PowerControl", StringComparison.OrdinalIgnoreCase))
+                if (message.Contains("Cap nguon", StringComparison.OrdinalIgnoreCase) || message.Contains("PowerControl", StringComparison.OrdinalIgnoreCase))
                 {
                     _powerAckPassed = true;
                 }
@@ -868,7 +932,7 @@ namespace FCT.G6T.Presentation.Forms
 
             if (message.Contains("[ACK][FAIL]", StringComparison.OrdinalIgnoreCase))
             {
-                if (message.Contains("C?p ngu?n", StringComparison.OrdinalIgnoreCase) || message.Contains("PowerControl", StringComparison.OrdinalIgnoreCase))
+                if (message.Contains("Cap nguon", StringComparison.OrdinalIgnoreCase) || message.Contains("PowerControl", StringComparison.OrdinalIgnoreCase))
                 {
                     _powerAckPassed = false;
                 }
@@ -909,6 +973,18 @@ namespace FCT.G6T.Presentation.Forms
                 SetTestFailed("Button Test");
             }
 
+            if (message.Contains("Device Test", StringComparison.OrdinalIgnoreCase) &&
+                message.Contains("[ACK][PASS]", StringComparison.OrdinalIgnoreCase))
+            {
+                SetTestPassed("Device Test");
+            }
+
+            if (message.Contains("Device Test", StringComparison.OrdinalIgnoreCase) &&
+                message.Contains("[ACK][FAIL]", StringComparison.OrdinalIgnoreCase))
+            {
+                SetTestFailed("Device Test");
+            }
+
             if (message.Contains("[ACK][PASS] Lora", StringComparison.OrdinalIgnoreCase) || message.Contains("Lora Test", StringComparison.OrdinalIgnoreCase) && message.Contains("[ACK][PASS]"))
             {
                 SetTestPassed("Lora Test");
@@ -929,11 +1005,48 @@ namespace FCT.G6T.Presentation.Forms
                 SetTestFailed("Read Value Test");
             }
 
+            // ========================================
+            // Bell device test step indicators
+            // ========================================
+            UpdateBellTestStepIndicator(message, "Device ID");
+            UpdateBellTestStepIndicator(message, "Chip ID");
+            UpdateBellTestStepIndicator(message, "Firmware Version");
+            UpdateBellTestStepIndicator(message, "Server Config");
+            UpdateBellTestStepIndicator(message, "Time Valid");
+            UpdateBellTestStepIndicator(message, "Buzzer Self Test");
+            UpdateBellTestStepIndicator(message, "Buzzer Test");
+            UpdateBellTestStepIndicator(message, "Relay Self Test");
+            UpdateBellTestStepIndicator(message, "Button Idle");
+            UpdateBellTestStepIndicator(message, "Power Source");
+            UpdateBellTestStepIndicator(message, "NTC Test");
+            UpdateBellTestStepIndicator(message, "Relay ON");
+            UpdateBellTestStepIndicator(message, "Relay OFF");
+
             AppendLog(message);
+        }
+
+        private void UpdateBellTestStepIndicator(string message, string stepName)
+        {
+            if (message.Contains($"[ACK][PASS] {stepName}", StringComparison.OrdinalIgnoreCase))
+            {
+                SetTestPassed(stepName);
+            }
+            else if (message.Contains($"[ACK][FAIL] {stepName}", StringComparison.OrdinalIgnoreCase))
+            {
+                SetTestFailed(stepName);
+            }
+            else if (message.Contains($"[SENDING] {stepName}", StringComparison.OrdinalIgnoreCase))
+            {
+                SetTestRunning(stepName);
+            }
         }
 
         private void UpdateButtonRoiIndicators(string message)
         {
+            // Guard against disposed or closing form
+            if (IsDisposed || Disposing || !IsHandleCreated || _cameraPreview == null)
+                return;
+
             if (IsRoiColorDetected(message, "ROI1", "Blue"))
             {
                 _cameraPreview.SetRoi1Detected(true);
@@ -1178,15 +1291,36 @@ namespace FCT.G6T.Presentation.Forms
 
         private void SetTestRunning(string testName)
         {
+            // Guard against disposed or closing form
+            if (IsDisposed || Disposing || !IsHandleCreated)
+                return;
+
+            if (InvokeRequired)
+            {
+                try
+                {
+                    BeginInvoke(() => SetTestRunning(testName));
+                }
+                catch (ObjectDisposedException)
+                {
+                    // Form was disposed - silently ignore
+                }
+                return;
+            }
+
             if (_testStatusLeds.TryGetValue(testName, out var led))
             {
-                led.BackColor = Color.Gray;
+                if (!led.IsDisposed && led.IsHandleCreated)
+                    led.BackColor = Color.Gray;
             }
 
             if (_testStatusLabels.TryGetValue(testName, out var status))
             {
-                status.Text = "RUNNING";
-                status.ForeColor = Color.DimGray;
+                if (!status.IsDisposed && status.IsHandleCreated)
+                {
+                    status.Text = "RUNNING";
+                    status.ForeColor = Color.DimGray;
+                }
             }
         }
 
@@ -1202,15 +1336,18 @@ namespace FCT.G6T.Presentation.Forms
             {
                 button3.Enabled = false;
 
+                var isBellMode = _currentDeviceType.Equals("bell", StringComparison.OrdinalIgnoreCase);
+                var busLabel = isBellMode ? "UART" : "UART";
+
                 if (ActiveDeviceTestService.IsDetectorConnected)
                 {
                     await ActiveDeviceTestService.DisconnectDetectorAsync().ConfigureAwait(true);
-                    AppendLog($"Disconnect DT COM: {detectorComPort}");
+                    AppendLog($"Disconnect DT COM ({busLabel}): {detectorComPort}");
                 }
                 else
                 {
                     await ActiveDeviceTestService.ConnectDetectorAsync(detectorComPort).ConfigureAwait(true);
-                    AppendLog($"Connect DT COM: {detectorComPort} @ 9600");
+                    AppendLog($"Connect DT COM ({busLabel}): {detectorComPort} @ 9600");
                 }
 
                 UpdateDetectorConnectButtonText();
@@ -1244,29 +1381,71 @@ namespace FCT.G6T.Presentation.Forms
 
         private void SetTestPassed(string testName)
         {
+            // Guard against disposed or closing form
+            if (IsDisposed || Disposing || !IsHandleCreated)
+                return;
+
+            if (InvokeRequired)
+            {
+                try
+                {
+                    BeginInvoke(() => SetTestPassed(testName));
+                }
+                catch (ObjectDisposedException)
+                {
+                    // Form was disposed - silently ignore
+                }
+                return;
+            }
+
             if (_testStatusLeds.TryGetValue(testName, out var led))
             {
-                led.BackColor = Color.Lime;
+                if (!led.IsDisposed && led.IsHandleCreated)
+                    led.BackColor = Color.Lime;
             }
 
             if (_testStatusLabels.TryGetValue(testName, out var status))
             {
-                status.Text = "PASS";
-                status.ForeColor = Color.Green;
+                if (!status.IsDisposed && status.IsHandleCreated)
+                {
+                    status.Text = "PASS";
+                    status.ForeColor = Color.Green;
+                }
             }
         }
 
         private void SetTestFailed(string testName)
         {
+            // Guard against disposed or closing form
+            if (IsDisposed || Disposing || !IsHandleCreated)
+                return;
+
+            if (InvokeRequired)
+            {
+                try
+                {
+                    BeginInvoke(() => SetTestFailed(testName));
+                }
+                catch (ObjectDisposedException)
+                {
+                    // Form was disposed - silently ignore
+                }
+                return;
+            }
+
             if (_testStatusLeds.TryGetValue(testName, out var led))
             {
-                led.BackColor = Color.Red;
+                if (!led.IsDisposed && led.IsHandleCreated)
+                    led.BackColor = Color.Red;
             }
 
             if (_testStatusLabels.TryGetValue(testName, out var status))
             {
-                status.Text = "FAIL";
-                status.ForeColor = Color.Red;
+                if (!status.IsDisposed && status.IsHandleCreated)
+                {
+                    status.Text = "FAIL";
+                    status.ForeColor = Color.Red;
+                }
             }
         }
 
@@ -1513,7 +1692,7 @@ namespace FCT.G6T.Presentation.Forms
                     ProgrammerType = ProgrammerType.UartBootloader,
                     PortOrProbeId = flashComPort,
                     EraseBeforeProgram = false,
-                    VerifyAfterProgram = false,
+                    VerifyAfterProgram = true,
                     ResetAfterProgram = true,
                 };
 
@@ -1600,6 +1779,11 @@ namespace FCT.G6T.Presentation.Forms
             {
                 button6.Enabled = true;
             }
+        }
+
+        private void label1_Click_1(object sender, EventArgs e)
+        {
+
         }
     }
 }

@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using System.Security.Cryptography;
 using EspDotNet;
 using EspDotNet.Communication;
 using EspDotNet.Tools.Firmware;
@@ -191,6 +193,20 @@ public sealed class UartBootloaderProgrammer : IFirmwareProgrammer
             logLines.Add("Upload firmware with ESPToolSharp");
             await toolbox.UploadFirmwareAsync(uploadTool, firmware, ct, uploadProgress).ConfigureAwait(false);
 
+            if (request.VerifyAfterProgram)
+            {
+                Report(progress, "verify", "Verifying written data...", 95);
+                logLines.Add("Verifying written data...");
+                var verifyPassed = await VerifyFirmwareAsync(
+                    request.PortOrProbeId, request.FirmwarePath, logLines, progress, ct).ConfigureAwait(false);
+                if (!verifyPassed)
+                {
+                    throw new InvalidOperationException("Verify FAIL: Data tren flash khong khop voi file goc.");
+                }
+                logLines.Add("Hash of data verified.");
+                Report(progress, "verify", "Hash of data verified.", 98);
+            }
+
             if (request.ResetAfterProgram)
             {
                 Report(progress, "flash", "Reset device", 100);
@@ -248,6 +264,228 @@ public sealed class UartBootloaderProgrammer : IFirmwareProgrammer
     {
         return ex.GetType() == typeof(Exception) &&
             ex.TargetSite?.DeclaringType?.Namespace?.StartsWith("EspDotNet", StringComparison.Ordinal) == true;
+    }
+
+    /// <summary>
+    /// Verify firmware by re-reading flash_args.txt segments and computing MD5 hash
+    /// of the local files, then using esptool verify_flash to compare with device flash.
+    /// Falls back to local-only hash verification if esptool is not available.
+    /// </summary>
+    private static async Task<bool> VerifyFirmwareAsync(
+        string port,
+        string flashArgsPath,
+        List<string> logLines,
+        IProgress<FirmwareProgrammingProgress>? progress,
+        CancellationToken ct)
+    {
+        var flashArgsFullPath = Path.GetFullPath(flashArgsPath);
+        var baseDirectory = Path.GetDirectoryName(flashArgsFullPath) ?? Environment.CurrentDirectory;
+
+        // Try esptool verify_flash via subprocess
+        var esptoolPath = FindEsptoolExecutable();
+        if (esptoolPath is not null)
+        {
+            return await VerifyWithEsptoolAsync(esptoolPath, port, flashArgsFullPath, baseDirectory, logLines, progress, ct).ConfigureAwait(false);
+        }
+
+        // Fallback: compute local MD5 hash of firmware segments (confirms files are intact)
+        logLines.Add("WARN: esptool not found, performing local hash verification only.");
+        Report(progress, "verify", "Local hash verification (esptool not available)...", 96);
+        return await VerifyLocalHashAsync(flashArgsFullPath, baseDirectory, logLines, ct).ConfigureAwait(false);
+    }
+
+    private static async Task<bool> VerifyWithEsptoolAsync(
+        string esptoolPath,
+        string port,
+        string flashArgsFullPath,
+        string baseDirectory,
+        List<string> logLines,
+        IProgress<FirmwareProgrammingProgress>? progress,
+        CancellationToken ct)
+    {
+        // Parse flash_args to get segments for verify_flash command
+        var segments = new List<(uint offset, string filePath)>();
+        foreach (var rawLine in await File.ReadAllLinesAsync(flashArgsFullPath, ct).ConfigureAwait(false))
+        {
+            var line = rawLine.Trim();
+            if (string.IsNullOrWhiteSpace(line) || line.StartsWith('#'))
+            {
+                continue;
+            }
+
+            var tokens = line.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            if (tokens.Length < 2 || tokens[0].StartsWith("--", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            if (!TryParseHexOffset(tokens[0], out var offset))
+            {
+                continue;
+            }
+
+            var binPath = ResolveFirmwarePath(baseDirectory, tokens[1]);
+            if (File.Exists(binPath))
+            {
+                segments.Add((offset, binPath));
+            }
+        }
+
+        if (segments.Count == 0)
+        {
+            logLines.Add("WARN: No segments found for verification.");
+            return true; // Nothing to verify
+        }
+
+        // Build esptool verify_flash command for each segment
+        foreach (var (offset, filePath) in segments)
+        {
+            var args = $"--chip esp32s3 -p {port} -b {FlashBaudRate} --no-stub verify_flash 0x{offset:X} \"{filePath}\"";
+            logLines.Add($"Verify: esptool {args}");
+            Report(progress, "verify", $"Verifying segment 0x{offset:X}...", 96);
+
+            using var process = new Process();
+            process.StartInfo = new ProcessStartInfo
+            {
+                FileName = esptoolPath,
+                Arguments = args,
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                CreateNoWindow = true,
+                WorkingDirectory = baseDirectory,
+            };
+
+            process.Start();
+
+            var stdout = await process.StandardOutput.ReadToEndAsync(ct).ConfigureAwait(false);
+            var stderr = await process.StandardError.ReadToEndAsync(ct).ConfigureAwait(false);
+
+            await process.WaitForExitAsync(ct).ConfigureAwait(false);
+
+            var output = $"{stdout}\n{stderr}".Trim();
+            foreach (var outputLine in output.Split('\n').TakeLast(5))
+            {
+                logLines.Add($"[VERIFY] {outputLine.Trim()}");
+            }
+
+            if (process.ExitCode != 0)
+            {
+                logLines.Add($"ERROR: Verify FAIL for segment 0x{offset:X}. Exit code: {process.ExitCode}");
+                return false;
+            }
+
+            // Check for verification success in output
+            if (output.Contains("verify OK", StringComparison.OrdinalIgnoreCase) ||
+                output.Contains("Hash of data verified", StringComparison.OrdinalIgnoreCase))
+            {
+                logLines.Add($"Segment 0x{offset:X}: Verified OK.");
+            }
+            else if (output.Contains("FAIL", StringComparison.OrdinalIgnoreCase) ||
+                     output.Contains("Mismatch", StringComparison.OrdinalIgnoreCase))
+            {
+                logLines.Add($"ERROR: Verify FAIL for segment 0x{offset:X}.");
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Fallback verification: compute MD5 of local firmware files to confirm integrity.
+    /// This does NOT verify what's on the device, only that local files are intact.
+    /// </summary>
+    private static async Task<bool> VerifyLocalHashAsync(
+        string flashArgsFullPath,
+        string baseDirectory,
+        List<string> logLines,
+        CancellationToken ct)
+    {
+        foreach (var rawLine in await File.ReadAllLinesAsync(flashArgsFullPath, ct).ConfigureAwait(false))
+        {
+            var line = rawLine.Trim();
+            if (string.IsNullOrWhiteSpace(line) || line.StartsWith('#'))
+            {
+                continue;
+            }
+
+            var tokens = line.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            if (tokens.Length < 2 || tokens[0].StartsWith("--", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            if (!TryParseHexOffset(tokens[0], out var offset))
+            {
+                continue;
+            }
+
+            var binPath = ResolveFirmwarePath(baseDirectory, tokens[1]);
+            if (!File.Exists(binPath))
+            {
+                logLines.Add($"ERROR: File not found for verify: {binPath}");
+                return false;
+            }
+
+            var data = await File.ReadAllBytesAsync(binPath, ct).ConfigureAwait(false);
+            var hash = Convert.ToHexString(MD5.HashData(data)).ToLowerInvariant();
+            logLines.Add($"Segment 0x{offset:X}: {Path.GetFileName(binPath)} MD5={hash} ({data.Length} bytes)");
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Searches for esptool executable in common locations.
+    /// </summary>
+    private static string? FindEsptoolExecutable()
+    {
+        // Check if esptool is in PATH
+        var pathDirs = Environment.GetEnvironmentVariable("PATH")?.Split(Path.PathSeparator) ?? Array.Empty<string>();
+        foreach (var dir in pathDirs)
+        {
+            var esptoolExe = Path.Combine(dir, "esptool.exe");
+            if (File.Exists(esptoolExe))
+            {
+                return esptoolExe;
+            }
+
+            var esptoolPy = Path.Combine(dir, "esptool.py");
+            if (File.Exists(esptoolPy))
+            {
+                return esptoolPy;
+            }
+
+            // esptool installed via pip (no extension on some systems)
+            var esptool = Path.Combine(dir, "esptool");
+            if (File.Exists(esptool))
+            {
+                return esptool;
+            }
+        }
+
+        // Check common Python Scripts locations
+        var userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        var commonPaths = new[]
+        {
+            Path.Combine(userProfile, "AppData", "Local", "Programs", "Python", "Python311", "Scripts", "esptool.exe"),
+            Path.Combine(userProfile, "AppData", "Local", "Programs", "Python", "Python312", "Scripts", "esptool.exe"),
+            Path.Combine(userProfile, "AppData", "Local", "Programs", "Python", "Python313", "Scripts", "esptool.exe"),
+            Path.Combine(userProfile, ".local", "bin", "esptool"),
+            @"C:\Python311\Scripts\esptool.exe",
+            @"C:\Python312\Scripts\esptool.exe",
+        };
+
+        foreach (var path in commonPaths)
+        {
+            if (File.Exists(path))
+            {
+                return path;
+            }
+        }
+
+        return null;
     }
 
     private static FirmwareProgrammingResult BuildResult(

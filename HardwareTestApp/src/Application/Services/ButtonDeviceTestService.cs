@@ -379,6 +379,19 @@ public class ButtonDeviceTestService : IButtonDeviceTestService
     }
 
     /// <summary>
+    /// Not applicable for Button device — Button uses RunButtonAndLoraTestsAsync instead.
+    /// </summary>
+    public Task<IReadOnlyList<TestStepResult>> RunAfterFlashAsync(
+        string g6tComPort,
+        string detectorComPort,
+        string deviceType,
+        IProgress<string>? progress = null,
+        CancellationToken ct = default)
+    {
+        throw new NotSupportedException("Button device does not use RunAfterFlashAsync. Use RunButtonAndLoraTestsAsync instead.");
+    }
+
+    /// <summary>
     /// Run Button Test and Lora Test only (skip LED Test).
     /// Used after RFP flash automation has already completed LED Test.
     /// </summary>

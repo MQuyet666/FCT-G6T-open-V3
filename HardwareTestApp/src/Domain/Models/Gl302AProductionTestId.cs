@@ -13,6 +13,8 @@ public enum Gl302AProductionTestId : byte
     ButtonIdle = 0x13,
     PowerSource = 0x14,
     NtcTest = 0x15,
+    RelayOn = 0x16,
+    RelayOff = 0x17,
     WifiLink = 0x20,
     MqttLink = 0x21,
     LoraRfPeer = 0x40,

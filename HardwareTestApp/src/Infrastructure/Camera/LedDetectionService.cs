@@ -53,6 +53,17 @@ public sealed class LedDetectionService : ILedDetectionService
         return DetectButtonRoi3RedCoreAsync(roi, buttonRois, timeout, pollDelay, progress, ct);
     }
 
+    public Task<TestStepResult> DetectBellLedColorsAsync(
+        RoiRegion roi,
+        IReadOnlyList<RoiRegion>? bellRois,
+        TimeSpan timeout,
+        TimeSpan pollDelay,
+        IProgress<string>? progress,
+        CancellationToken ct = default)
+    {
+        return DetectBellLedColorsCoreAsync(roi, bellRois, timeout, pollDelay, progress, ct);
+    }
+
     private async Task<TestStepResult> DetectLedColorsAsync(
         RoiRegion roi,
         TimeSpan timeout,
@@ -300,6 +311,131 @@ public sealed class LedDetectionService : ILedDetectionService
         };
     }
 
+    private async Task<TestStepResult> DetectBellLedColorsCoreAsync(
+        RoiRegion roi,
+        IReadOnlyList<RoiRegion>? bellRois,
+        TimeSpan timeout,
+        TimeSpan pollDelay,
+        IProgress<string>? progress,
+        CancellationToken ct)
+    {
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeoutCts.CancelAfter(timeout);
+
+        var roiNames = new[] { "ROI1", "ROI2", "ROI3" };
+        var requiredByRoi = new[]
+        {
+            LedColorFlags.None,
+            LedColorFlags.Blue | LedColorFlags.Red,
+            LedColorFlags.Green | LedColorFlags.Orange,
+        };
+        var detectedByRoi = new[] { LedColorFlags.None, LedColorFlags.None, LedColorFlags.None };
+        string? lastSummary = null;
+
+        while (!timeoutCts.IsCancellationRequested)
+        {
+            using var frame = await _cameraPreview.CaptureFrameAsync().ConfigureAwait(false);
+            var boundedRoi = BoundRoi(frame, roi);
+            if (boundedRoi.Width <= 0 || boundedRoi.Height <= 0)
+            {
+                return new TestStepResult
+                {
+                    StepName = "Bell LED ROI Detect",
+                    IsPassed = false,
+                    Message = "ROI1 nam ngoai khung anh.",
+                };
+            }
+
+            var rois = ResolveBellRois(frame, roi, bellRois);
+            if (rois.Any(segment => segment.Width <= 0 || segment.Height <= 0))
+            {
+                return new TestStepResult
+                {
+                    StepName = "Bell LED ROI Detect",
+                    IsPassed = false,
+                    Message = "Mot hoac nhieu ROI bell nam ngoai khung anh.",
+                };
+            }
+
+            var roiResults = rois.Select(segment => AnalyzeRoiColors(frame, segment)).ToArray();
+
+            // Kiem tra thu tu cho ROI2 (Blue -> Red)
+            if (!detectedByRoi[1].HasFlag(LedColorFlags.Blue) && roiResults[1].HasFlag(LedColorFlags.Red))
+            {
+                var roi2FailMsg = $"[ACK][FAIL] Bell LED ROI Detect - Sai thu tu: Phat hien mau Do (Red) truoc Xanh duong (Blue) tai ROI2.";
+                _logger.LogInformation("{Message}", roi2FailMsg);
+                progress?.Report(roi2FailMsg);
+                return new TestStepResult
+                {
+                    StepName = "Bell LED ROI Detect",
+                    IsPassed = false,
+                    Message = roi2FailMsg,
+                };
+            }
+
+            // Kiem tra thu tu cho ROI3 (Green -> Orange)
+            if (!detectedByRoi[2].HasFlag(LedColorFlags.Green) && roiResults[2].HasFlag(LedColorFlags.Orange))
+            {
+                var roi3FailMsg = $"[ACK][FAIL] Bell LED ROI Detect - Sai thu tu: Phat hien mau Cam (Orange) truoc Xanh la (Green) tai ROI3.";
+                _logger.LogInformation("{Message}", roi3FailMsg);
+                progress?.Report(roi3FailMsg);
+                return new TestStepResult
+                {
+                    StepName = "Bell LED ROI Detect",
+                    IsPassed = false,
+                    Message = roi3FailMsg,
+                };
+            }
+
+            for (var i = 0; i < detectedByRoi.Length; i++)
+            {
+                detectedByRoi[i] |= roiResults[i];
+            }
+
+            var summary = string.Join(", ", roiResults.Select((result, index) =>
+                $"{roiNames[index]}={FormatRoiColors(result)}"));
+
+            if (!string.Equals(summary, lastSummary, StringComparison.Ordinal))
+            {
+                lastSummary = summary;
+                progress?.Report($"[ROI] {summary}");
+            }
+
+            if ((requiredByRoi[1] == LedColorFlags.None || (detectedByRoi[1] & requiredByRoi[1]) == requiredByRoi[1]) &&
+                (requiredByRoi[2] == LedColorFlags.None || (detectedByRoi[2] & requiredByRoi[2]) == requiredByRoi[2]))
+            {
+                var passMessage = $"Bell LED ROI Detect: {summary}. ROI2+ROI3 colors detected.";
+                _logger.LogInformation("{Message}", passMessage);
+                progress?.Report("[ROI][PASS]");
+                progress?.Report($"[ACK][PASS] Bell LED ROI Detect - {passMessage}");
+                return new TestStepResult
+                {
+                    StepName = "Bell LED ROI Detect",
+                    IsPassed = true,
+                    Message = $"[ACK][PASS] Bell LED ROI Detect - {passMessage}",
+                };
+            }
+
+            try
+            {
+                await Task.Delay(pollDelay, timeoutCts.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                break;
+            }
+        }
+
+        var failMessage = $"[ACK][FAIL] Bell LED ROI Detect - khong thay dung ROI2=Blue+Red, ROI3=Green+Orange trong {timeout.TotalSeconds:0.#}s. {BuildMissingBellRoiColors(detectedByRoi, requiredByRoi)}";
+        progress?.Report(failMessage);
+        return new TestStepResult
+        {
+            StepName = "Bell LED ROI Detect",
+            IsPassed = false,
+            Message = failMessage,
+        };
+    }
+
     private static Rectangle BoundRoi(Bitmap frame, RoiRegion roi)
     {
         return Rectangle.Intersect(
@@ -339,6 +475,19 @@ public sealed class LedDetectionService : ILedDetectionService
         return CreateButtonRois(BoundRoi(frame, roi), frame.Size);
     }
 
+    private static IReadOnlyList<Rectangle> ResolveBellRois(Bitmap frame, RoiRegion roi, IReadOnlyList<RoiRegion>? bellRois)
+    {
+        if (bellRois is { Count: >= 3 })
+        {
+            return bellRois
+                .Take(3)
+                .Select(item => BoundRoi(frame, item))
+                .ToArray();
+        }
+
+        return CreateButtonRois(BoundRoi(frame, roi), frame.Size);
+    }
+
     private static LedColorFlags AnalyzeRoiColors(Bitmap frame, Rectangle roi)
     {
         const int sampleStep = 4;
@@ -368,6 +517,11 @@ public sealed class LedDetectionService : ILedDetectionService
                 if (LedColorThresholds.IsYellow(color.R, color.G, color.B))
                 {
                     detected |= LedColorFlags.Yellow;
+                }
+
+                if (LedColorThresholds.IsOrange(color.R, color.G, color.B))
+                {
+                    detected |= LedColorFlags.Orange;
                 }
 
                 if ((detected & (LedColorFlags.Red | LedColorFlags.Green | LedColorFlags.Yellow | LedColorFlags.Blue)) ==
@@ -444,6 +598,49 @@ public sealed class LedDetectionService : ILedDetectionService
         return missing.Count == 0 ? "BlinkMissing=None" : $"BlinkMissing={string.Join(",", missing)}";
     }
 
+    private static string BuildMissingBellRoiColors(IReadOnlyList<LedColorFlags> detectedByRoi, IReadOnlyList<LedColorFlags> requiredByRoi)
+    {
+        var missing = new List<string>();
+        if ((detectedByRoi[0] & requiredByRoi[0]) != requiredByRoi[0])
+        {
+            missing.Add("ROI1=Red");
+        }
+
+        if ((detectedByRoi[1] & requiredByRoi[1]) != requiredByRoi[1])
+        {
+            var missingColors = new List<string>();
+            if (!detectedByRoi[1].HasFlag(LedColorFlags.Blue))
+            {
+                missingColors.Add("Blue");
+            }
+
+            if (!detectedByRoi[1].HasFlag(LedColorFlags.Red))
+            {
+                missingColors.Add("Red");
+            }
+
+            missing.Add($"ROI2={string.Join("+", missingColors)}");
+        }
+
+        if ((detectedByRoi[2] & requiredByRoi[2]) != requiredByRoi[2])
+        {
+            var missingColors = new List<string>();
+            if (!detectedByRoi[2].HasFlag(LedColorFlags.Green))
+            {
+                missingColors.Add("Green");
+            }
+
+            if (!detectedByRoi[2].HasFlag(LedColorFlags.Orange))
+            {
+                missingColors.Add("Orange");
+            }
+
+            missing.Add($"ROI3={string.Join("+", missingColors)}");
+        }
+
+        return missing.Count == 0 ? "Missing=None" : $"Missing={string.Join(",", missing)}";
+    }
+
     private static string FormatRoiColors(LedColorFlags result)
     {
         if (result == LedColorFlags.None)
@@ -472,6 +669,11 @@ public sealed class LedDetectionService : ILedDetectionService
             colors.Add("Red");
         }
 
+        if (result.HasFlag(LedColorFlags.Orange))
+        {
+            colors.Add("Orange");
+        }
+
         return string.Join("+", colors);
     }
 
@@ -493,5 +695,6 @@ public sealed class LedDetectionService : ILedDetectionService
         Green = 2,
         Yellow = 4,
         Blue = 8,
+        Orange = 16,
     }
 }

@@ -5,6 +5,17 @@ public sealed class RoiSettings
     public Dictionary<string, RoiDeviceSettings> Devices { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
     public Dictionary<string, RoiSetSettings> RoiSets { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Kích thước frame tham chiếu (pixel) khi ROI được lưu ở dạng pixel (format cũ).
+    /// Dùng để migration sang dạng tỉ lệ. Để = 0 nếu file đã ở dạng tỉ lệ.
+    /// </summary>
+    public int ReferenceFrameWidth { get; set; }
+
+    /// <summary>
+    /// Kích thước frame tham chiếu (pixel) khi ROI được lưu ở dạng pixel (format cũ).
+    /// </summary>
+    public int ReferenceFrameHeight { get; set; }
 }
 
 public sealed class RoiDeviceSettings
@@ -25,11 +36,24 @@ public sealed class RoiRectangleSettings
 
     public string ExpectedColor { get; set; } = string.Empty;
 
-    public int X { get; set; }
+    /// <summary>
+    /// X dạng tỉ lệ với frame width. Giá trị hợp lệ: 0.0 - 1.0.
+    /// Nếu giá trị > 1 → file đang ở format pixel cũ và cần migration.
+    /// </summary>
+    public double X { get; set; }
 
-    public int Y { get; set; }
+    /// <summary>
+    /// Y dạng tỉ lệ với frame height. Giá trị hợp lệ: 0.0 - 1.0.
+    /// </summary>
+    public double Y { get; set; }
 
-    public int Width { get; set; }
+    /// <summary>
+    /// Width dạng tỉ lệ với frame width. Giá trị hợp lệ: 0.0 - 1.0.
+    /// </summary>
+    public double Width { get; set; }
 
-    public int Height { get; set; }
+    /// <summary>
+    /// Height dạng tỉ lệ với frame height. Giá trị hợp lệ: 0.0 - 1.0.
+    /// </summary>
+    public double Height { get; set; }
 }

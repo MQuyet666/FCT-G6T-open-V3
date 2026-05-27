@@ -167,52 +167,23 @@ public class RfpFlashLedDetectionService : IRfpFlashLedDetectionService
         IProgress<string>? progress,
         CancellationToken ct)
     {
-        var stepName = $"{deviceType} LED Detection (ROI1 Blue)";
-
-        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeoutCts.CancelAfter(timeout);
-
+        var stepName = $"{deviceType} LED Detection (ROI1 Red+Green)";
         var startTime = DateTime.Now;
-        var detected = false;
 
-        try
+        // Reuse the same single-ROI detector used by smoke/heat in the regular test flow.
+        // It polls camera frames until both Red and Green are observed in ROI1, or until timeout.
+        var result = await _ledDetectionService.DetectSmokeLedColorsAsync(
+            roi1,
+            timeout,
+            TimeSpan.FromMilliseconds(pollInterval),
+            progress,
+            ct).ConfigureAwait(false);
+
+        var elapsed = DateTime.Now - startTime;
+
+        if (result.IsPassed)
         {
-            while (!timeoutCts.Token.IsCancellationRequested)
-            {
-                // Check if blue LED is detected in ROI1
-                // Capture current frame from camera
-                var frame = await _cameraPreview.CaptureFrameAsync().ConfigureAwait(false);
-                if (frame is not null)
-                {
-                    // TODO: Implement actual blue LED blink detection logic
-                    // For now, we'll use a placeholder
-                    // You need to integrate with your existing LED detection service
-                    // to check if ROI1 has blue LED blink
-                    detected = CheckBlueLedInRoi(frame, roi1);
-
-                    if (detected)
-                    {
-                        frame.Dispose();
-                        break;
-                    }
-
-                    frame.Dispose();
-                }
-
-                await Task.Delay(pollInterval, timeoutCts.Token).ConfigureAwait(false);
-            }
-        }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
-        {
-            // Timeout occurred
-        }
-
-        var endTime = DateTime.Now;
-        var elapsed = endTime - startTime;
-
-        if (detected)
-        {
-            var message = $"[RFP-FLASH][PASS] {deviceType} LED detected - ROI1 Blue blink (elapsed: {elapsed.TotalSeconds:0.#}s)";
+            var message = $"[RFP-FLASH][PASS] {deviceType} LED detected - ROI1 Red+Green (elapsed: {elapsed.TotalSeconds:0.#}s)";
             progress?.Report(message);
             return new TestStepResult
             {
@@ -221,30 +192,14 @@ public class RfpFlashLedDetectionService : IRfpFlashLedDetectionService
                 Message = message,
             };
         }
-        else
-        {
-            var message = $"[RFP-FLASH][FAIL] {deviceType} LED not detected - timeout {timeout.TotalSeconds:0.#}s";
-            progress?.Report(message);
-            return new TestStepResult
-            {
-                StepName = stepName,
-                IsPassed = false,
-                Message = message,
-            };
-        }
-    }
 
-    private bool CheckBlueLedInRoi(System.Drawing.Bitmap frame, RoiRegion roi1)
-    {
-        // TODO: Implement actual blue LED detection logic
-        // This is a placeholder - you'll need to integrate with your existing LED detection service
-        // 
-        // Suggested implementation:
-        // 1. Crop frame to ROI1 region
-        // 2. Check for blue color in the cropped region
-        // 3. Check for blink pattern (brightness changes over time)
-        // 
-        // For now, return false to indicate not detected
-        return false;
+        var failMessage = $"[RFP-FLASH][FAIL] {deviceType} LED not detected - ROI1 Red+Green - timeout {timeout.TotalSeconds:0.#}s. {result.Message}";
+        progress?.Report(failMessage);
+        return new TestStepResult
+        {
+            StepName = stepName,
+            IsPassed = false,
+            Message = failMessage,
+        };
     }
 }

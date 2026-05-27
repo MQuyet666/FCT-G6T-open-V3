@@ -54,7 +54,7 @@ public class LightBellAdapter : ILightBellAdapter
         }
 
         _connectedComPort = comPort;
-        _logger.LogInformation("Light bell connected on {ComPort} @ {BaudRate}", comPort, baudRate);
+        _logger.LogInformation("Light bell connected on {ComPort} @ {BaudRate} (RS485)", comPort, baudRate);
     }
 
     public async Task DisconnectAsync(CancellationToken ct = default)
@@ -132,6 +132,77 @@ public class LightBellAdapter : ILightBellAdapter
         return SendSimpleAsync(Gl302AFunctionCode.RunSingleTest, payload, gatewaySerial, ct);
     }
 
+    public Task<Gl302AResponse> RelayOnAsync(CancellationToken ct = default)
+    {
+        return RunSingleTestAsync(Gl302AProductionTestId.RelayOn, null, null, ct);
+    }
+
+    public Task<Gl302AResponse> RelayOffAsync(CancellationToken ct = default)
+    {
+        return RunSingleTestAsync(Gl302AProductionTestId.RelayOff, null, null, ct);
+    }
+
+    public Task<Gl302AResponse> DeviceTestAsync(CancellationToken ct = default)
+    {
+        // Frame: 1F 2F 3F FF 00 07 00 <BCC>
+        // 1F 2F 3F = Header
+        // FF = Request marker
+        // 00 = Command code (custom device test)
+        // 07 = Function code (device test)
+        // 00 = Payload (empty)
+        // <BCC> = CRC16 (2 bytes, little-endian)
+        var frameWithoutCrc = new byte[] { 0x1F, 0x2F, 0x3F, 0xFF, 0x00, 0x07, 0x00 };
+        var txFrame = AppendCrc(frameWithoutCrc);
+        return SendAsync(txFrame, null, ct);
+    }
+
+    private static byte[] AppendCrc(byte[] frameWithoutCrc)
+    {
+        var crc = CalculateCrc(frameWithoutCrc);
+        var frame = new byte[frameWithoutCrc.Length + 2];
+        Buffer.BlockCopy(frameWithoutCrc, 0, frame, 0, frameWithoutCrc.Length);
+        frame[^2] = (byte)(crc & 0xFF);
+        frame[^1] = (byte)((crc >> 8) & 0xFF);
+        return frame;
+    }
+
+    private static ushort CalculateCrc(ReadOnlySpan<byte> data)
+    {
+        ushort crc = 0xFFFF;
+        foreach (var value in data)
+        {
+            crc ^= value;
+            for (var bit = 0; bit < 8; bit++)
+            {
+                if ((crc & 0x0001) != 0)
+                {
+                    crc = (ushort)((crc >> 1) ^ 0xA001);
+                }
+                else
+                {
+                    crc >>= 1;
+                }
+            }
+        }
+
+        return crc;
+    }
+
+    public async Task SendFrameNoAckAsync(Gl302AProductionTestId testId, CancellationToken ct = default)
+    {
+        if (!_port.IsOpen)
+        {
+            throw new InvalidOperationException("Light bell DT COM (RS485) chua ket noi.");
+        }
+
+        var payload = Gl302AProtocol.BuildRunSingleTestPayload(testId, null);
+        var txFrame = Gl302AProtocol.BuildSimpleRequest(Gl302AFunctionCode.RunSingleTest, payload);
+        var portName = string.IsNullOrWhiteSpace(_connectedComPort) ? "UNKNOWN" : _connectedComPort;
+
+        _logger.LogInformation("GL302A TX (no-ack) [{Port}]: {Frame}", portName, ToHex(txFrame));
+        await _port.SendAsync(txFrame, ct).ConfigureAwait(false);
+    }
+
     private Task<Gl302AResponse> SendSimpleAsync(
         Gl302AFunctionCode function,
         byte[]? payload,
@@ -145,7 +216,7 @@ public class LightBellAdapter : ILightBellAdapter
     {
         if (!_port.IsOpen)
         {
-            throw new InvalidOperationException("Light bell DT COM chua ket noi.");
+            throw new InvalidOperationException("Light bell DT COM (RS485) chua ket noi.");
         }
 
         Exception? lastError = null;

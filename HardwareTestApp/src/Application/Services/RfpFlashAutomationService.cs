@@ -53,6 +53,7 @@ public class RfpFlashAutomationService : IRfpFlashAutomationService
     {
         var startTime = DateTime.Now;
         var deviceTypeLower = deviceType.ToLowerInvariant();
+        IntPtr rfpWindowHandle = IntPtr.Zero;
 
         try
         {
@@ -174,6 +175,17 @@ public class RfpFlashAutomationService : IRfpFlashAutomationService
 
             progress?.Report("[RFP-FLASH] Đã tìm thấy RFP, đang bấm Start...");
 
+            // Lưu handle để finally có thể đóng RFP trong mọi trường hợp
+            rfpWindowHandle = windowHandle;
+
+            // ========================================
+            // Found RFP window → start the overall flash timeout budget (FlashTimeout).
+            // It covers: Click Start + post-Start delay + LED detection.
+            // ========================================
+            using var flashTimeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            flashTimeoutCts.CancelAfter(_config.FlashTimeout);
+            progress?.Report($"[RFP-FLASH] Bắt đầu đếm Flash timeout: {_config.FlashTimeout.TotalSeconds:0.#}s");
+
             // ========================================
             // Step 3: Click Start button in RFP
             // ========================================
@@ -182,7 +194,7 @@ public class RfpFlashAutomationService : IRfpFlashAutomationService
                 _config.TabCountToStartButton,
                 _config.DelayBetweenKeyPress,
                 _config.DelayAfterFocus,
-                ct).ConfigureAwait(false);
+                flashTimeoutCts.Token).ConfigureAwait(false);
 
             if (!clickSuccess)
             {
@@ -201,13 +213,26 @@ public class RfpFlashAutomationService : IRfpFlashAutomationService
                     DateTime.Now);
             }
 
-            progress?.Report($"[RFP-FLASH] Bước 3: Đã bấm Start, đang chờ nạp code... (timeout {_config.FlashTimeout.TotalSeconds:0.#}s)");
+            progress?.Report($"[RFP-FLASH] Bước 3: Đã bấm Start, đang chờ nạp code... (flash timeout còn lại {_config.FlashTimeout.TotalSeconds:0.#}s)");
 
             // ========================================
-            // Step 4: Wait for flash to complete and detect LED
+            // Step 3b: Wait extra time for Smoke/Heat firmware to boot before LED detect.
+            // This delay also runs under flashTimeoutCts so it shares the FlashTimeout budget.
+            // Button device does not need this extra delay.
             // ========================================
-            using var flashTimeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            flashTimeoutCts.CancelAfter(_config.FlashTimeout);
+            if (deviceTypeLower is "smoke" or "heat" && _config.SmokeHeatLedDetectDelay > TimeSpan.Zero)
+            {
+                progress?.Report($"[RFP-FLASH] Chờ {_config.SmokeHeatLedDetectDelay.TotalSeconds:0.#}s sau khi bấm Start trước khi detect LED ({deviceType})...");
+                await Task.Delay(_config.SmokeHeatLedDetectDelay, flashTimeoutCts.Token).ConfigureAwait(false);
+            }
+
+            // ========================================
+            // Step 4: Wait for flash to complete and detect LED.
+            // LedDetectTimeout caps detection time, FlashTimeout caps the whole budget.
+            // ========================================
+            progress?.Report($"[RFP-FLASH] Bắt đầu detect LED (timeout {_config.LedDetectTimeout.TotalSeconds:0.#}s)...");
+            using var ledTimeoutCts = CancellationTokenSource.CreateLinkedTokenSource(flashTimeoutCts.Token);
+            ledTimeoutCts.CancelAfter(_config.LedDetectTimeout);
 
             var ledResult = await _ledDetection.DetectFlashLedAsync(
                 deviceType,
@@ -216,7 +241,7 @@ public class RfpFlashAutomationService : IRfpFlashAutomationService
                 _config.LedDetectTimeout,
                 _config.LedDetectPollInterval,
                 progress,
-                flashTimeoutCts.Token).ConfigureAwait(false);
+                ledTimeoutCts.Token).ConfigureAwait(false);
 
             var endTime = DateTime.Now;
 
@@ -228,11 +253,7 @@ public class RfpFlashAutomationService : IRfpFlashAutomationService
                 _logger.LogInformation("RFP flash completed successfully for {DeviceType}", deviceType);
                 progress?.Report($"[RFP-FLASH][PASS] Nạp code RFP thành công! LED test PASS. (thời gian: {(endTime - startTime).TotalSeconds:0.#}s)");
                 progress?.Report("[RFP-FLASH] Giữ nguồn G6T để tiếp tục test flow...");
-                
-                // Close RFP to ensure clean state for next test
-                progress?.Report("[RFP-FLASH] Đóng RFP để chuẩn bị cho lần test tiếp theo...");
-                await _rfpAutomation.CloseRfpAsync(windowHandle, ct).ConfigureAwait(false);
-                
+
                 return FirmwareFlashResult.Success(
                     deviceType,
                     startTime,
@@ -245,15 +266,11 @@ public class RfpFlashAutomationService : IRfpFlashAutomationService
                 var errorMsg = $"LED không được detect sau khi nạp code. {ledResult.Message}";
                 _logger.LogWarning("RFP flash failed for {DeviceType}: {Error}", deviceType, errorMsg);
                 progress?.Report($"[RFP-FLASH][FAIL] {errorMsg}");
-                
+
                 // Power OFF on failure
                 progress?.Report("[RFP-FLASH] Tắt nguồn G6T do nạp code thất bại...");
                 await PowerOffG6TAsync(progress, ct).ConfigureAwait(false);
-                
-                // Close RFP on failure too
-                progress?.Report("[RFP-FLASH] Đóng RFP...");
-                await _rfpAutomation.CloseRfpAsync(windowHandle, ct).ConfigureAwait(false);
-                
+
                 return FirmwareFlashResult.Failure(
                     deviceType,
                     errorMsg,
@@ -267,8 +284,7 @@ public class RfpFlashAutomationService : IRfpFlashAutomationService
             var errorMsg = ct.IsCancellationRequested ? "User cancelled" : "Timeout";
             _logger.LogWarning("RFP flash cancelled for {DeviceType}: {Reason}", deviceType, errorMsg);
             progress?.Report($"[RFP-FLASH][FAIL] {errorMsg}");
-            
-            // Power OFF on cancellation
+
             try
             {
                 progress?.Report("[RFP-FLASH] Tắt nguồn G6T do bị hủy...");
@@ -278,7 +294,7 @@ public class RfpFlashAutomationService : IRfpFlashAutomationService
             {
                 _logger.LogError(ex, "Failed to power off G6T after cancellation");
             }
-            
+
             return FirmwareFlashResult.Failure(
                 deviceType,
                 errorMsg,
@@ -289,8 +305,7 @@ public class RfpFlashAutomationService : IRfpFlashAutomationService
         {
             _logger.LogError(ex, "Unexpected error during RFP flash for {DeviceType}", deviceType);
             progress?.Report($"[RFP-FLASH][FAIL] Lỗi: {ex.Message}");
-            
-            // Power OFF on exception
+
             try
             {
                 progress?.Report("[RFP-FLASH] Tắt nguồn G6T do lỗi...");
@@ -300,12 +315,28 @@ public class RfpFlashAutomationService : IRfpFlashAutomationService
             {
                 _logger.LogError(powerOffEx, "Failed to power off G6T after exception");
             }
-            
+
             return FirmwareFlashResult.Failure(
                 deviceType,
                 ex.Message,
                 startTime,
                 DateTime.Now);
+        }
+        finally
+        {
+            // Đóng RFP trong mọi trường hợp: PASS, FAIL, Timeout, Exception
+            if (rfpWindowHandle != IntPtr.Zero)
+            {
+                try
+                {
+                    progress?.Report("[RFP-FLASH] Đóng RFP...");
+                    await _rfpAutomation.CloseRfpAsync(rfpWindowHandle, CancellationToken.None).ConfigureAwait(false);
+                }
+                catch (Exception closeEx)
+                {
+                    _logger.LogError(closeEx, "Failed to close RFP window");
+                }
+            }
         }
     }
 

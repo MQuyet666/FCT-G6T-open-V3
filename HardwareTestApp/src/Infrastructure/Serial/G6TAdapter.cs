@@ -153,7 +153,9 @@ public class G6TAdapter : IG6TAdapter
 
                 if (raw.Length < 8)
                 {
-                    lastException = new InvalidDataException($"Response quá ngắn: {raw.Length} bytes | [PORT][{portName}] IsOpen={_port.IsOpen} | [TX][{portName}] {BytesToHex(frame)} | [RX][{portName}] {BytesToHex(raw)}");
+                    var errorMsg = $"Response quá ngắn: {raw.Length} bytes | [PORT][{portName}] IsOpen={_port.IsOpen} | [TX][{portName}] {BytesToHex(frame)} | [RX][{portName}] {BytesToHex(raw)}";
+                    _logger.LogWarning("G6T RX [{Port}] attempt {Attempt}: {Error}", portName, attempt, errorMsg);
+                    lastException = new InvalidDataException(errorMsg);
                     continue;
                 }
 
@@ -161,18 +163,21 @@ public class G6TAdapter : IG6TAdapter
                 try
                 {
                     parsed = ParseResponse(raw, frame, portName);
+                    _logger.LogDebug("G6T RX [{Port}] attempt {Attempt}: Parsed successfully - CommandId=0x{CommandId:X2}, Status=0x{Status:X2}", 
+                        portName, attempt, (byte)parsed.CommandId, (byte)parsed.Status);
                 }
                 catch (InvalidDataException ex)
                 {
+                    _logger.LogWarning("G6T RX [{Port}] attempt {Attempt}: Parse failed - {Error}", portName, attempt, ex.Message);
                     lastException = ex;
                     continue;
                 }
 
                 if (parsed.CommandId != command.CommandId)
                 {
-                    lastException = new InvalidDataException(
-                        $"ACK command mismatch — expected {command.CommandId}, got {parsed.CommandId} | [PORT][{portName}] IsOpen={_port.IsOpen} | [TX][{portName}] {BytesToHex(frame)} | [RX][{portName}] {BytesToHex(raw)}");
-                    _logger.LogWarning("{Message}", lastException.Message);
+                    var mismatchMsg = $"ACK command mismatch — expected 0x{(byte)command.CommandId:X2}, got 0x{(byte)parsed.CommandId:X2} | [PORT][{portName}] IsOpen={_port.IsOpen} | [TX][{portName}] {BytesToHex(frame)} | [RX][{portName}] {BytesToHex(raw)}";
+                    _logger.LogWarning("G6T RX [{Port}] attempt {Attempt}: {Error}", portName, attempt, mismatchMsg);
+                    lastException = new InvalidDataException(mismatchMsg);
                     continue;
                 }
 
@@ -188,7 +193,13 @@ public class G6TAdapter : IG6TAdapter
             }
         }
 
-        throw lastException ?? new TimeoutException($"ACK timeout | [PORT][{portName}] IsOpen={_port.IsOpen} | [TX][{portName}] {BytesToHex(frame)} | [RX][{portName}] <empty>");
+        var timeoutMsg = $"ACK timeout after {_frameRetryCount + 1} attempts | [PORT][{portName}] IsOpen={_port.IsOpen} | [TX][{portName}] {BytesToHex(frame)} | [RX][{portName}] <empty>";
+        _logger.LogError("G6T SendCommandAsync [{Port}]: {Error}", portName, timeoutMsg);
+        if (lastException != null)
+        {
+            _logger.LogError("G6T SendCommandAsync [{Port}]: Last exception was: {Exception}", portName, lastException.Message);
+        }
+        throw lastException ?? new TimeoutException(timeoutMsg);
     }
 
     public async Task<G6TResponse> SendActivateTheButtonAsync(TimeSpan ackTimeout, CancellationToken ct = default)
@@ -323,9 +334,13 @@ public class G6TAdapter : IG6TAdapter
 
     private G6TResponse ParseResponse(byte[] raw, byte[] txFrame, string portName)
     {
+        _logger.LogDebug("G6T ParseResponse [{Port}]: Parsing {Length} bytes - {Frame}", portName, raw.Length, BytesToHex(raw));
+        
         if (raw[0] != FrameHeader[0] || raw[1] != FrameHeader[1] || raw[2] != FrameHeader[2] || raw[3] != FrameHeader[3])
         {
-            throw new InvalidDataException($"Header response không hợp lệ | [PORT][{portName}] IsOpen={_port.IsOpen} | [TX][{portName}] {BytesToHex(txFrame)} | [RX][{portName}] {BytesToHex(raw)}");
+            var errorMsg = $"Header response không hợp lệ (expected: 1F 2F 3F FF, got: {raw[0]:X2} {raw[1]:X2} {raw[2]:X2} {raw[3]:X2}) | [PORT][{portName}] IsOpen={_port.IsOpen} | [TX][{portName}] {BytesToHex(txFrame)} | [RX][{portName}] {BytesToHex(raw)}";
+            _logger.LogWarning("G6T ParseResponse [{Port}]: {Error}", portName, errorMsg);
+            throw new InvalidDataException(errorMsg);
         }
 
         var bodyWithoutBcc = raw[..^1];
@@ -334,16 +349,23 @@ public class G6TAdapter : IG6TAdapter
 
         if (expectedBcc != actualBcc)
         {
-            throw new InvalidDataException($"BCC không khớp — expected 0x{expectedBcc:X2}, got 0x{actualBcc:X2} | [PORT][{portName}] IsOpen={_port.IsOpen} | [TX][{portName}] {BytesToHex(txFrame)} | [RX][{portName}] {BytesToHex(raw)}");
+            var errorMsg = $"BCC không khớp — expected 0x{expectedBcc:X2}, got 0x{actualBcc:X2} | [PORT][{portName}] IsOpen={_port.IsOpen} | [TX][{portName}] {BytesToHex(txFrame)} | [RX][{portName}] {BytesToHex(raw)}";
+            _logger.LogWarning("G6T ParseResponse [{Port}]: {Error}", portName, errorMsg);
+            throw new InvalidDataException(errorMsg);
         }
 
         if (raw[4] != DirReceive)
         {
-            throw new InvalidDataException($"Direction byte không hợp lệ: 0x{raw[4]:X2} | [PORT][{portName}] IsOpen={_port.IsOpen} | [TX][{portName}] {BytesToHex(txFrame)} | [RX][{portName}] {BytesToHex(raw)}");
+            var errorMsg = $"Direction byte không hợp lệ: 0x{raw[4]:X2} (expected: 0x{DirReceive:X2}) | [PORT][{portName}] IsOpen={_port.IsOpen} | [TX][{portName}] {BytesToHex(txFrame)} | [RX][{portName}] {BytesToHex(raw)}";
+            _logger.LogWarning("G6T ParseResponse [{Port}]: {Error}", portName, errorMsg);
+            throw new InvalidDataException(errorMsg);
         }
 
         var cmdId = (G6TCommandId)raw[5];
         var status = (G6TStatus)raw[6];
+        
+        _logger.LogDebug("G6T ParseResponse [{Port}]: Success - CommandId=0x{CommandId:X2}, Status=0x{Status:X2}", 
+            portName, (byte)cmdId, (byte)status);
 
         return new G6TResponse
         {

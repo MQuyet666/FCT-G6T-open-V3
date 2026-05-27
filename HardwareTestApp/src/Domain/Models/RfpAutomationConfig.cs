@@ -43,16 +43,17 @@ public class RfpAutomationConfig
     public int TabCountToStartButton { get; set; } = 1;
 
     /// <summary>
-    /// Timeout for the entire flash operation.
-    /// Default: 10 seconds
+    /// Overall timeout for the flash phase, started the moment the RFP window is found
+    /// (i.e. when the Start button becomes reachable). It is the budget shared by the
+    /// post-Start delay AND the LED detection. Default: 50 seconds.
     /// </summary>
-    public TimeSpan FlashTimeout { get; set; } = TimeSpan.FromSeconds(30);
+    public TimeSpan FlashTimeout { get; set; } = TimeSpan.FromSeconds(50);
 
     /// <summary>
-    /// Timeout for LED detection after flashing.
-    /// Default: 3 seconds
+    /// Timeout for LED detection after the post-Start delay completes.
+    /// Default: 20 seconds.
     /// </summary>
-    public TimeSpan LedDetectTimeout { get; set; } = TimeSpan.FromSeconds(3);
+    public TimeSpan LedDetectTimeout { get; set; } = TimeSpan.FromSeconds(20);
 
     /// <summary>
     /// Number of retry attempts if RFP window is not found immediately.
@@ -79,15 +80,24 @@ public class RfpAutomationConfig
     public int LedDetectPollInterval { get; set; } = 100;
 
     /// <summary>
+    /// Delay (seconds) AFTER pressing Start in RFP and BEFORE starting LED detection
+    /// for Smoke/Heat devices. Gives the firmware time to boot and start blinking.
+    /// Default: 30 seconds. Not used for Button device.
+    /// </summary>
+    public TimeSpan SmokeHeatLedDetectDelay { get; set; } = TimeSpan.FromSeconds(30);
+
+    /// <summary>
     /// Gets the RFP project file path for the specified device type.
+    /// Smoke/Heat fallback to ButtonRpjFilePath when their dedicated path is empty,
+    /// so all three device types share the same .rpj file by default.
     /// </summary>
     public string GetRpjFilePathForDevice(string deviceType)
     {
         return deviceType.ToLowerInvariant() switch
         {
             "button" => ButtonRpjFilePath,
-            "smoke" => SmokeRpjFilePath,
-            "heat" => HeatRpjFilePath,
+            "smoke" => string.IsNullOrWhiteSpace(SmokeRpjFilePath) ? ButtonRpjFilePath : SmokeRpjFilePath,
+            "heat" => string.IsNullOrWhiteSpace(HeatRpjFilePath) ? ButtonRpjFilePath : HeatRpjFilePath,
             _ => string.Empty,
         };
     }

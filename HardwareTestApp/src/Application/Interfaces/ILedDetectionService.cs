@@ -26,4 +26,12 @@ public interface ILedDetectionService
         TimeSpan pollDelay,
         IProgress<string>? progress,
         CancellationToken ct = default);
+
+    Task<TestStepResult> DetectBellLedColorsAsync(
+        RoiRegion roi,
+        IReadOnlyList<RoiRegion>? bellRois,
+        TimeSpan timeout,
+        TimeSpan pollDelay,
+        IProgress<string>? progress,
+        CancellationToken ct = default);
 }

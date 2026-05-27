@@ -22,6 +22,8 @@ public class SdkCameraAdapter : ICameraService, IDisposable
 
     private uint _handle;
     private Bitmap? _latestFrame;
+    private CameraConfig? _currentConfig;
+    private DateTime _lastFrameTime;
 
     public bool IsRunning { get; private set; }
 
@@ -38,6 +40,7 @@ public class SdkCameraAdapter : ICameraService, IDisposable
             return;
         }
 
+        _currentConfig = config;
         _startPreviewCts = new CancellationTokenSource();
         _startPreviewTask = Task.Run(() => WaitForCameraAndStartAsync(config, _startPreviewCts.Token));
     }
@@ -80,6 +83,7 @@ public class SdkCameraAdapter : ICameraService, IDisposable
                 EnsureOk(startStatus, "Không thể start luồng camera SDK.");
 
                 IsRunning = true;
+                _lastFrameTime = DateTime.Now;
                 return;
             }
         }
@@ -157,6 +161,8 @@ public class SdkCameraAdapter : ICameraService, IDisposable
 
     private void EnqueueFrame(Bitmap frame)
     {
+        _lastFrameTime = DateTime.Now; // Cập nhật thời gian frame mới nhất
+
         _frameBuffer.Enqueue(frame);
         while (_frameBuffer.Count > _frameBufferSize && _frameBuffer.TryDequeue(out var overflow))
         {

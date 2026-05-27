@@ -164,28 +164,38 @@ public class RfpWindowAutomation : IRfpWindowAutomation
         {
             try
             {
-                if (!_windowsApi.IsWindowValid(windowHandle))
+                // Kill all processes matching the RFP process name (most reliable way).
+                // ALT+F4 is unreliable because SetForegroundWindow can be blocked on Win10/11.
+                var killed = false;
+                foreach (var process in Process.GetProcesses())
                 {
-                    _logger.LogWarning("Invalid window handle, cannot close RFP.");
-                    return false;
+                    try
+                    {
+                        if (!string.IsNullOrWhiteSpace(process.MainWindowTitle) &&
+                            process.MainWindowTitle.Contains("Renesas Flash Programmer", StringComparison.OrdinalIgnoreCase))
+                        {
+                            _logger.LogInformation("Killing RFP process: {ProcessName} (PID={Pid})", process.ProcessName, process.Id);
+                            process.Kill();
+                            killed = true;
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger.LogWarning(ex, "Could not kill process {ProcessName}", process.ProcessName);
+                    }
                 }
 
-                _logger.LogInformation("Closing RFP window...");
-                
-                // Focus window first
-                if (!_windowsApi.FocusWindow(windowHandle))
+                if (!killed)
                 {
-                    _logger.LogError("Failed to focus RFP window before closing.");
-                    return false;
+                    // Fallback: try by window handle with ALT+F4
+                    _logger.LogWarning("No RFP process found by title, falling back to ALT+F4 on window handle.");
+                    if (_windowsApi.IsWindowValid(windowHandle) && _windowsApi.FocusWindow(windowHandle))
+                    {
+                        Thread.Sleep(300);
+                        _windowsApi.PressAltF4(100);
+                        Thread.Sleep(500);
+                    }
                 }
-
-                Thread.Sleep(300);
-
-                // Send ALT+F4 to close
-                _windowsApi.PressAltF4(100);
-                
-                _logger.LogInformation("Sent ALT+F4 to close RFP.");
-                Thread.Sleep(500);
 
                 return true;
             }

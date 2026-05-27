@@ -317,6 +317,137 @@ public class SmokeDeviceTestService : ISmokeDeviceTestService
         return results;
     }
 
+    /// <inheritdoc/>
+    public async Task<IReadOnlyList<TestStepResult>> RunAfterFlashAsync(
+        string g6tComPort,
+        string detectorComPort,
+        string deviceType,
+        IProgress<string>? progress = null,
+        CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(g6tComPort))
+            throw new ArgumentException("Chưa chọn G6T COM.", nameof(g6tComPort));
+
+        if (string.IsNullOrWhiteSpace(detectorComPort))
+            throw new ArgumentException("Chưa chọn DT COM.", nameof(detectorComPort));
+
+        if (!_g6tAdapter.IsConnected)
+        {
+            await _g6tAdapter.ConnectAsync(g6tComPort, _g6tBaudRate, ct).ConfigureAwait(false);
+            progress?.Report($"[STEP] Kết nối G6T COM: {g6tComPort}");
+        }
+
+        var results = new List<TestStepResult>();
+
+        // ── Button Test (TestButton 0x02) ──────────────────────────────────
+        progress?.Report("[STEP] Button Test: gửi frame tới G6T, chờ ACK 15s");
+        TestStepResult? buttonTestResult = null;
+        const int maxAttempts = 2;
+        for (var attempt = 1; attempt <= maxAttempts; attempt++)
+        {
+            if (attempt > 1)
+                progress?.Report($"[INFO] Button Test - retry attempt {attempt}");
+
+            buttonTestResult = await ExecuteCommandStepAsync(
+                stepName: "Button Test",
+                timeout: _buttonTestTimeout,
+                commandFunc: token => _testOrchestrator.TestButtonBuzzerAsync(token),
+                expectedCommandId: G6TCommandId.TestButton,
+                progress: progress,
+                ct: ct).ConfigureAwait(false);
+
+            results.Add(buttonTestResult);
+            if (buttonTestResult.IsPassed) break;
+
+            if (attempt < maxAttempts)
+            {
+                try { await Task.Delay(150, ct).ConfigureAwait(false); }
+                catch (OperationCanceledException) { break; }
+            }
+        }
+
+        if (buttonTestResult is null || !buttonTestResult.IsPassed)
+        {
+            progress?.Report("[STEP] Bỏ qua DT COM: Button Test FAIL.");
+            return results;
+        }
+
+        // ── UART On ────────────────────────────────────────────────────────
+        progress?.Report("[STEP] UART_On: gửi frame tới G6T, chờ ACK 3s");
+        var uartOnCmd = new G6TCommand { CommandId = G6TCommandId.RelayOutput, Data = new byte[] { 0x05, 0x01 } };
+        var uartOnResult = await ExecuteCommandStepWithRetryAsync(
+            stepName: "UART On",
+            timeout: _ackTimeout,
+            commandFunc: token => _g6tAdapter.SendCommandAsync(uartOnCmd, token),
+            expectedCommandId: G6TCommandId.RelayOutput,
+            results: results,
+            progress: progress,
+            ct: ct).ConfigureAwait(false);
+        if (!uartOnResult.IsPassed)
+            progress?.Report("[ACK][FAIL] UART On - không ảnh hưởng tới bước đọc giá trị.");
+
+        // ── Calib Set ON ───────────────────────────────────────────────────
+        progress?.Report("[STEP] Calib Set ON: gửi frame tới G6T, chờ ACK 3s");
+        var calibResult = await ExecuteCommandStepWithRetryAsync(
+            stepName: "Calib Set ON",
+            timeout: _ackTimeout,
+            commandFunc: token => _testOrchestrator.SetCalibPinAsync(true, token),
+            expectedCommandId: G6TCommandId.SetCalibPin,
+            results: results,
+            progress: progress,
+            ct: ct).ConfigureAwait(false);
+        if (!calibResult.IsPassed)
+            progress?.Report("[ACK][WARN] Calib Set ON thất bại - tiếp tục chu trình nhưng kiểm tra thiết bị.");
+
+        // ── DT COM ─────────────────────────────────────────────────────────
+        progress?.Report("[STEP] DT COM: bắt đầu đọc giá trị LoRa và giá trị cảm biến.");
+        if (!_detectorAdapter.IsConnected)
+        {
+            try
+            {
+                await _detectorAdapter.ConnectAsync(detectorComPort, _detectorBaudRate, ct).ConfigureAwait(false);
+                progress?.Report($"[STEP] Kết nối DT COM: {detectorComPort}");
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or HardwareException or UnauthorizedAccessException or IOException)
+            {
+                var msg = $"[ACK][FAIL] DT COM - Khong mo duoc {detectorComPort}: {ex.Message}";
+                progress?.Report(msg);
+                results.Add(new TestStepResult { StepName = "DT COM", IsPassed = false, Message = msg });
+                return results;
+            }
+        }
+        else
+        {
+            progress?.Report($"[STEP] DT COM đã kết nối: {_detectorAdapter.ConnectedComPort}");
+        }
+
+        // ── Lora Test ──────────────────────────────────────────────────────
+        var loraLabel = string.Equals(deviceType, "smoke", StringComparison.OrdinalIgnoreCase)
+            ? "đầu báo khói" : "đầu báo nhiệt";
+        progress?.Report($"[STEP] Lora Test: gửi frame tới {loraLabel}, chờ ACK 3s");
+        var loraResult = await ExecuteDetectorReadStepAsync(
+            stepName: "Lora Test",
+            timeout: _detectorAckTimeout,
+            readFunc: token => _detectorAdapter.ReadLoraAsync(token),
+            validateFunc: response => string.Equals(response.Payload, "1.0.H(\u0001)", StringComparison.Ordinal),
+            progress: progress,
+            ct: ct).ConfigureAwait(false);
+        results.Add(loraResult);
+        if (!loraResult.IsPassed)
+            return results;
+
+        // ── Read Value Test ────────────────────────────────────────────────
+        var readValueResult = await ExecuteDetectorReadStepAsync(
+            stepName: "Read Value Test",
+            timeout: _detectorAckTimeout,
+            readFunc: ReadDetectorValueAsync,
+            validateFunc: ValidateDetectorValueResponse,
+            progress: progress,
+            ct: ct).ConfigureAwait(false);
+        results.Add(readValueResult);
+        return results;
+    }
+
     protected virtual Task<DetectorResponse> ReadDetectorValueAsync(CancellationToken ct)
     {
         return _detectorAdapter.ReadSmokeAsync(ct);

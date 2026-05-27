@@ -23,10 +23,10 @@
         {
           "Name": "ROI",
           "ExpectedColor": "",
-          "X": 1040,
-          "Y": 220,
-          "Width": 200,
-          "Height": 200
+          "X": 0.45,
+          "Y": 0.4,
+          "Width": 0.1,
+          "Height": 0.1
         }
       ]
     },
@@ -35,56 +35,58 @@
         {
           "Name": "ROI1-BLUE",
           "ExpectedColor": "Blue",
-          "X": 1170,
-          "Y": 1220,
-          "Width": 150,
-          "Height": 150
+          "X": 0.45,
+          "Y": 0.65,
+          "Width": 0.06,
+          "Height": 0.1
         },
         {
           "Name": "ROI2-YELLOW",
           "ExpectedColor": "Yellow",
-          "X": 1170,
-          "Y": 950,
-          "Width": 150,
-          "Height": 150
+          "X": 0.45,
+          "Y": 0.5,
+          "Width": 0.06,
+          "Height": 0.1
         },
         {
           "Name": "ROI3-RED",
           "ExpectedColor": "Red",
-          "X": 1170,
-          "Y": 750,
-          "Width": 150,
-          "Height": 150
+          "X": 0.45,
+          "Y": 0.35,
+          "Width": 0.06,
+          "Height": 0.1
         }
       ]
     },
     "bell": {
       "Rois": [
         {
-          "Name": "ROI1-BLUE",
-          "ExpectedColor": "Blue",
-          "X": 1170,
-          "Y": 1220,
-          "Width": 150,
-          "Height": 150
-        },
-        {
-          "Name": "ROI2-YELLOW",
-          "ExpectedColor": "Yellow",
-          "X": 1170,
-          "Y": 950,
-          "Width": 150,
-          "Height": 150
-        },
-        {
-          "Name": "ROI3-RED",
+          "Name": "ROI1-RED",
           "ExpectedColor": "Red",
-          "X": 1170,
-          "Y": 750,
-          "Width": 150,
-          "Height": 150
+          "X": 0.35,
+          "Y": 0.65,
+          "Width": 0.06,
+          "Height": 0.1
+        },
+        {
+          "Name": "ROI2-BLUE-RED",
+          "ExpectedColor": "Blue,Red",
+          "X": 0.45,
+          "Y": 0.65,
+          "Width": 0.06,
+          "Height": 0.1
+        },
+        {
+          "Name": "ROI3-GREEN-ORANGE",
+          "ExpectedColor": "Green,Orange",
+          "X": 0.55,
+          "Y": 0.65,
+          "Width": 0.06,
+          "Height": 0.1
         }
       ]
     }
-  }
+  },
+  "ReferenceFrameWidth": 0,
+  "ReferenceFrameHeight": 0
 }

@@ -1,27 +1,50 @@
 [
   {
     "id": "TC_BELL_01",
-    "name": "Lora Test",
+    "name": "LED Test",
     "deviceType": "BELL",
     "steps": [
       {
         "order": 1,
-        "description": "Run GL302A LoRa RF peer production test",
-        "command": "GL302A_RUN_SINGLE_TEST 0x40",
+        "description": "G6T Power On + Camera ROI detect (ROI3=Green+Orange, ROI2=Blue+Red)",
+        "command": "G6T_POWER_ON",
+        "expectedLed": "ROI3=Green+Orange, ROI2=Blue+Red",
+        "timeout": 5000,
+        "maxRetry": 0
+      }
+    ],
+    "teardown": []
+  },
+  {
+    "id": "TC_BELL_02",
+    "name": "Button Test",
+    "deviceType": "BELL",
+    "steps": [
+      {
+        "order": 1,
+        "description": "G6T TestButton 0x02 (Test nut nhan thuong), cho ACK 15s",
+        "command": "G6T_TEST_BUTTON 0x02",
         "expectedLed": "",
-        "timeout": 3000,
+        "timeout": 15000,
         "maxRetry": 1
       }
     ],
-    "teardown": [
+    "teardown": []
+  },
+  {
+    "id": "TC_BELL_03",
+    "name": "Device Test",
+    "deviceType": "BELL",
+    "steps": [
       {
         "order": 1,
-        "description": "No hardware state is latched by GL302A LoRa RF peer test",
-        "command": "NOOP",
+        "description": "UART Device Test - Read LoRa RSSI value",
+        "command": "UART_READ_LORA",
         "expectedLed": "",
         "timeout": 3000,
         "maxRetry": 0
       }
-    ]
+    ],
+    "teardown": []
   }
 ]

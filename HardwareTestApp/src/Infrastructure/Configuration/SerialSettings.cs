@@ -11,5 +11,6 @@ public class SerialSettings
     public int DetectorRetryCount { get; set; } = 1;
     public int FrameAckTimeoutSeconds { get; set; } = 3;
     public int DetectorAckTimeoutSeconds { get; set; } = 3;
+    public int BellAckTimeoutSeconds { get; set; } = 8;
     public int QrReadTimeoutSeconds { get; set; } = 5;
 }

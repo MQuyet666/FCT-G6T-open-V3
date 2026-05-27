@@ -18,6 +18,18 @@ public interface ISmokeDeviceTestService
         IReadOnlyList<RoiRegion>? buttonRois = null,
         IProgress<string>? progress = null,
         CancellationToken ct = default);
+
+    /// <summary>
+    /// Run tests after RFP flash (skip LED Test, start from Button Test).
+    /// Used when LED Test was already completed via RFP flash automation.
+    /// </summary>
+    Task<IReadOnlyList<TestStepResult>> RunAfterFlashAsync(
+        string g6tComPort,
+        string detectorComPort,
+        string deviceType,
+        IProgress<string>? progress = null,
+        CancellationToken ct = default);
+
     Task<IReadOnlyList<TestStepResult>> SendResetAsync(string g6tComPort, IProgress<string>? progress = null, CancellationToken ct = default);
     Task PrepareOnConnectAsync(string g6tComPort, IProgress<string>? progress = null, CancellationToken ct = default);
 }

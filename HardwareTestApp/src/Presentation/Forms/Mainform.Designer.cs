@@ -71,6 +71,8 @@ namespace FCT.G6T.Presentation.Forms
             txtLog = new RichTextBox();
             comboBox2 = new ComboBox();
             button6 = new Button();
+            label1 = new Label();
+            panel2 = new Panel();
             grpTest.SuspendLayout();
             groupBox1.SuspendLayout();
             groupBox2.SuspendLayout();
@@ -129,6 +131,8 @@ namespace FCT.G6T.Presentation.Forms
             // 
             // grpTest
             // 
+            grpTest.Controls.Add(panel2);
+            grpTest.Controls.Add(label1);
             grpTest.Controls.Add(panel1);
             grpTest.Controls.Add(labelLedTest);
             grpTest.Controls.Add(labelButtonTest);
@@ -148,9 +152,9 @@ namespace FCT.G6T.Presentation.Forms
             // panel1
             // 
             panel1.BackColor = Color.Gray;
-            panel1.Location = new Point(250, 30);
+            panel1.Location = new Point(215, 30);
             panel1.Name = "panel1";
-            panel1.Size = new Size(15, 15);
+            panel1.Size = new Size(14, 15);
             panel1.TabIndex = 5;
             panel1.Paint += panel1_Paint;
             // 
@@ -193,25 +197,25 @@ namespace FCT.G6T.Presentation.Forms
             // ledButtonTest
             // 
             ledButtonTest.BackColor = Color.Gray;
-            ledButtonTest.Location = new Point(250, 65);
+            ledButtonTest.Location = new Point(215, 65);
             ledButtonTest.Name = "ledButtonTest";
-            ledButtonTest.Size = new Size(15, 15);
+            ledButtonTest.Size = new Size(14, 15);
             ledButtonTest.TabIndex = 4;
             // 
             // ledLoraTest
             // 
             ledLoraTest.BackColor = Color.Gray;
-            ledLoraTest.Location = new Point(250, 95);
+            ledLoraTest.Location = new Point(215, 95);
             ledLoraTest.Name = "ledLoraTest";
-            ledLoraTest.Size = new Size(15, 15);
+            ledLoraTest.Size = new Size(14, 15);
             ledLoraTest.TabIndex = 5;
             // 
             // ledReadValueTest
             // 
             ledReadValueTest.BackColor = Color.Gray;
-            ledReadValueTest.Location = new Point(250, 125);
+            ledReadValueTest.Location = new Point(215, 125);
             ledReadValueTest.Name = "ledReadValueTest";
-            ledReadValueTest.Size = new Size(15, 15);
+            ledReadValueTest.Size = new Size(14, 15);
             ledReadValueTest.TabIndex = 6;
             // 
             // led_1
@@ -254,12 +258,10 @@ namespace FCT.G6T.Presentation.Forms
             // radioButton2
             // 
             radioButton2.AutoSize = true;
-            radioButton2.Checked = true;
             radioButton2.Location = new Point(20, 36);
             radioButton2.Name = "radioButton2";
             radioButton2.Size = new Size(75, 24);
             radioButton2.TabIndex = 17;
-            radioButton2.TabStop = true;
             radioButton2.Text = "Smoke";
             radioButton2.UseVisualStyleBackColor = true;
             radioButton2.CheckedChanged += radioButton2_CheckedChanged;
@@ -267,17 +269,19 @@ namespace FCT.G6T.Presentation.Forms
             // radioButton3
             // 
             radioButton3.AutoSize = true;
+            radioButton3.Checked = true;
             radioButton3.Location = new Point(119, 36);
             radioButton3.Name = "radioButton3";
             radioButton3.Size = new Size(62, 24);
             radioButton3.TabIndex = 18;
+            radioButton3.TabStop = true;
             radioButton3.Text = "Heat";
             radioButton3.UseVisualStyleBackColor = true;
             radioButton3.CheckedChanged += radioButton3_CheckedChanged;
             // 
             // radioButton4
             // 
-            radioButton4.AutoSize = true;
+            radioButton4.CausesValidation = false;
             radioButton4.Location = new Point(216, 36);
             radioButton4.Name = "radioButton4";
             radioButton4.Size = new Size(92, 24);
@@ -402,7 +406,7 @@ namespace FCT.G6T.Presentation.Forms
             groupBox4.Controls.Add(textBox1);
             groupBox4.Location = new Point(638, 94);
             groupBox4.Name = "groupBox4";
-            groupBox4.Size = new Size(601, 98);
+            groupBox4.Size = new Size(589, 98);
             groupBox4.TabIndex = 12;
             groupBox4.TabStop = false;
             groupBox4.Text = "Flash Code";
@@ -412,7 +416,7 @@ namespace FCT.G6T.Presentation.Forms
             // 
             button5.Location = new Point(409, 41);
             button5.Name = "button5";
-            button5.Size = new Size(186, 34);
+            button5.Size = new Size(162, 34);
             button5.TabIndex = 28;
             button5.Text = "Start";
             button5.UseVisualStyleBackColor = true;
@@ -461,9 +465,27 @@ namespace FCT.G6T.Presentation.Forms
             button6.UseVisualStyleBackColor = true;
             button6.Click += button6_Click;
             // 
+            // label1
+            // 
+            label1.AutoSize = true;
+            label1.Location = new Point(310, 30);
+            label1.Name = "label1";
+            label1.Size = new Size(68, 20);
+            label1.TabIndex = 7;
+            label1.Text = "WDI Test";
+            label1.Click += label1_Click_1;
+            // 
+            // panel2
+            // 
+            panel2.BackColor = Color.Gray;
+            panel2.Location = new Point(443, 33);
+            panel2.Name = "panel2";
+            panel2.Size = new Size(14, 15);
+            panel2.TabIndex = 6;
+            // 
             // Mainform
             // 
-            ClientSize = new Size(1239, 628);
+            ClientSize = new Size(1232, 628);
             Controls.Add(button6);
             Controls.Add(groupBox4);
             Controls.Add(comboBox2);
@@ -545,5 +567,7 @@ namespace FCT.G6T.Presentation.Forms
         private TextBox textBox1;
         private Button button5;
         private Button button6;
+        private Label label1;
+        private Panel panel2;
     }
 }

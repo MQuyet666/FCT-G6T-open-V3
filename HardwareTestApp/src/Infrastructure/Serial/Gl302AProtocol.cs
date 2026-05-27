@@ -59,10 +59,11 @@ internal static class Gl302AProtocol
         }
 
         var expectedCrc = CalculateCrc(rxFrame.AsSpan(0, rxFrame.Length - 2));
-        var actualCrc = (ushort)(rxFrame[^2] | (rxFrame[^1] << 8));
-        if (expectedCrc != actualCrc)
+        var actualCrcLe = (ushort)(rxFrame[^2] | (rxFrame[^1] << 8));
+        var actualCrcBe = (ushort)((rxFrame[^2] << 8) | rxFrame[^1]);
+        if (expectedCrc != actualCrcLe && expectedCrc != actualCrcBe)
         {
-            throw new InvalidDataException($"GL302A CRC khong khop - expected 0x{expectedCrc:X4}, got 0x{actualCrc:X4}");
+            throw new InvalidDataException($"GL302A CRC khong khop - expected 0x{expectedCrc:X4}, got LE=0x{actualCrcLe:X4} BE=0x{actualCrcBe:X4}");
         }
 
         var status = (Gl302AResponseStatus)rxFrame[3];

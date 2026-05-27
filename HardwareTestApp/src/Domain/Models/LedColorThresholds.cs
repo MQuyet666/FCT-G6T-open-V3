@@ -38,4 +38,15 @@ public static class LedColorThresholds
             blue >= red * 1.8 &&
             green >= red * 1.5;
     }
+
+    public static bool IsOrange(int red, int green, int blue)
+    {
+        return red >= 200 &&
+            green >= 100 &&
+            green <= 180 &&
+            blue <= 100 &&
+            red >= green * 1.3 &&
+            red >= blue * 2.0 &&
+            green >= blue * 1.2;
+    }
 }

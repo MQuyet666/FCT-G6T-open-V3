@@ -96,7 +96,7 @@ public partial class CameraPreviewControl : UserControl
 
     public void ApplyDeviceRoiLayout(string deviceType)
     {
-        var layout = _roiSettingsService.GetLayout(deviceType);
+        var layout = _roiSettingsService.GetLayout(deviceType, _latestFrameSize);
         _currentDeviceType = layout.DeviceType;
         SetRoi1(layout.SingleRoi);
 
@@ -126,7 +126,7 @@ public partial class CameraPreviewControl : UserControl
             // Nếu ROI1 chưa được gán hoặc kích thước nhỏ, tự động gán ROI mặc định đủ lớn
             if (_roi1SegmentRect.Width <= 0 || _roi2SourceRect.Width <= 0 || _roi3SourceRect.Width <= 0)
             {
-                var layout = _roiSettingsService.GetLayout(_currentDeviceType);
+                var layout = _roiSettingsService.GetLayout(_currentDeviceType, _latestFrameSize);
                 if (layout.MultiRois.Count >= 3)
                 {
                     SetButtonRois(layout.MultiRois);
@@ -232,9 +232,22 @@ public partial class CameraPreviewControl : UserControl
         else
         {
             EnsureButtonRoisInitialized();
-            _roi1Color = IsExpectedLedDetectedInRoi(newFrame, _roi1SegmentRect, ExpectedLedColor.Blue) ? Color.Lime : Color.Red;
-            _roi2Color = IsExpectedLedDetectedInRoi(newFrame, _roi2SourceRect, ExpectedLedColor.Yellow) ? Color.Lime : Color.Red;
-            _roi3Color = IsExpectedLedDetectedInRoi(newFrame, _roi3SourceRect, ExpectedLedColor.Red) ? Color.Lime : Color.Red;
+            var isBellDevice = _currentDeviceType.Equals("bell", StringComparison.OrdinalIgnoreCase);
+
+            if (isBellDevice)
+            {
+                // Bell: ROI1=Red, ROI2=Blue+Red, ROI3=Green+Orange
+                _roi1Color = IsExpectedLedDetectedInRoi(newFrame, _roi1SegmentRect, ExpectedLedColor.Red) ? Color.Lime : Color.Red;
+                _roi2Color = IsMultiColorDetectedInRoi(newFrame, _roi2SourceRect, ExpectedLedColor.Blue, ExpectedLedColor.Red) ? Color.Lime : Color.Red;
+                _roi3Color = IsMultiColorDetectedInRoi(newFrame, _roi3SourceRect, ExpectedLedColor.Green, ExpectedLedColor.Orange) ? Color.Lime : Color.Red;
+            }
+            else
+            {
+                // Button: ROI1=Blue, ROI2=Yellow, ROI3=Red
+                _roi1Color = IsExpectedLedDetectedInRoi(newFrame, _roi1SegmentRect, ExpectedLedColor.Blue) ? Color.Lime : Color.Red;
+                _roi2Color = IsExpectedLedDetectedInRoi(newFrame, _roi2SourceRect, ExpectedLedColor.Yellow) ? Color.Lime : Color.Red;
+                _roi3Color = IsExpectedLedDetectedInRoi(newFrame, _roi3SourceRect, ExpectedLedColor.Red) ? Color.Lime : Color.Red;
+            }
         }
 
         pictureBox.Image = newFrame;   // g�n frame m?i
@@ -305,8 +318,52 @@ public partial class CameraPreviewControl : UserControl
             ExpectedLedColor.Blue => LedColorThresholds.IsBlue(color.R, color.G, color.B),
             ExpectedLedColor.Yellow => LedColorThresholds.IsYellow(color.R, color.G, color.B),
             ExpectedLedColor.Red => LedColorThresholds.IsRed(color.R, color.G, color.B),
+            ExpectedLedColor.Green => LedColorThresholds.IsGreen(color.R, color.G, color.B),
+            ExpectedLedColor.Orange => LedColorThresholds.IsOrange(color.R, color.G, color.B),
             _ => false,
         };
+    }
+
+    private static bool IsMultiColorDetectedInRoi(Bitmap frame, Rectangle roi, ExpectedLedColor color1, ExpectedLedColor? color2 = null)
+    {
+        var boundedRoi = Rectangle.Intersect(new Rectangle(Point.Empty, frame.Size), roi);
+        if (boundedRoi.Width <= 0 || boundedRoi.Height <= 0)
+        {
+            return false;
+        }
+
+        const int sampleStep = 4;
+        
+        // Nếu chỉ có 1 màu, dùng logic đơn giản
+        if (color2 is null)
+        {
+            for (var y = boundedRoi.Top; y < boundedRoi.Bottom; y += sampleStep)
+            {
+                for (var x = boundedRoi.Left; x < boundedRoi.Right; x += sampleStep)
+                {
+                    if (IsExpectedLedColor(frame.GetPixel(x, y), color1))
+                    {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+
+        // Nếu có 2 màu, chỉ cần tìm thấy 1 trong 2 màu (OR logic)
+        for (var y = boundedRoi.Top; y < boundedRoi.Bottom; y += sampleStep)
+        {
+            for (var x = boundedRoi.Left; x < boundedRoi.Right; x += sampleStep)
+            {
+                var pixel = frame.GetPixel(x, y);
+                if (IsExpectedLedColor(pixel, color1) || IsExpectedLedColor(pixel, color2.Value))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     private void PictureBox_Paint(object? sender, PaintEventArgs e)
@@ -335,9 +392,19 @@ public partial class CameraPreviewControl : UserControl
             var roi2OnView = ScaleRoi(_roi2SourceRect, scaleX, scaleY);
             var roi3OnView = ScaleRoi(_roi3SourceRect, scaleX, scaleY);
 
-            DrawRoi(e.Graphics, roi1OnView, _roi1Color, "ROI1-BLUE");
-            DrawRoi(e.Graphics, roi2OnView, _roi2Color, "ROI2-YELLOW");
-            DrawRoi(e.Graphics, roi3OnView, _roi3Color, "ROI3-RED");
+            var isBellDevice = _currentDeviceType.Equals("bell", StringComparison.OrdinalIgnoreCase);
+            if (isBellDevice)
+            {
+                DrawRoi(e.Graphics, roi1OnView, _roi1Color, "ROI1-RED");
+                DrawRoi(e.Graphics, roi2OnView, _roi2Color, "ROI2-BLUE+RED");
+                DrawRoi(e.Graphics, roi3OnView, _roi3Color, "ROI3-GREEN+ORANGE");
+            }
+            else
+            {
+                DrawRoi(e.Graphics, roi1OnView, _roi1Color, "ROI1-BLUE");
+                DrawRoi(e.Graphics, roi2OnView, _roi2Color, "ROI2-YELLOW");
+                DrawRoi(e.Graphics, roi3OnView, _roi3Color, "ROI3-RED");
+            }
         }
     }
 
@@ -377,7 +444,7 @@ public partial class CameraPreviewControl : UserControl
         }
         else
         {
-            _roiSettingsService.SaveSingleRoi(_currentDeviceType, _roi1SourceRect);
+            _roiSettingsService.SaveSingleRoi(_currentDeviceType, _roi1SourceRect, _latestFrameSize);
         }
 
         pictureBox.Invalidate();
@@ -569,7 +636,8 @@ public partial class CameraPreviewControl : UserControl
     {
         _roiSettingsService.SaveMultiRois(
             _currentDeviceType,
-            new[] { _roi1SegmentRect, _roi2SourceRect, _roi3SourceRect });
+            new[] { _roi1SegmentRect, _roi2SourceRect, _roi3SourceRect },
+            _latestFrameSize);
     }
 
     private enum ExpectedLedColor
@@ -577,6 +645,8 @@ public partial class CameraPreviewControl : UserControl
         Blue,
         Yellow,
         Red,
+        Green,
+        Orange,
     }
 
     private static Rectangle ScaleRoi(Rectangle roi, float scaleX, float scaleY)

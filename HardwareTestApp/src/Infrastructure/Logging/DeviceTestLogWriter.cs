@@ -39,7 +39,44 @@ public sealed class DeviceTestLogWriter : IDeviceTestLogWriter
 
         if (NormalizeDeviceType(request.DeviceType).Equals("bell", StringComparison.OrdinalIgnoreCase))
         {
-            AppendDetectorStepLog(builder, request.FinalStepResults, "Lora Test", includeValue: false, request.AllPassed ? "LORA" : null);
+            if (request.AllPassed)
+            {
+                var customBuilder = new StringBuilder();
+                customBuilder.AppendLine("//***********************************START TEST**********************************//");
+                customBuilder.AppendLine($"SERIAL : {FormatSerial(request.Serial)}");
+                customBuilder.AppendLine($"DATE TIME : {request.Timestamp:yyyy-MM-dd HH:mm:ss}");
+                customBuilder.AppendLine();
+                
+                var ledResult = request.FinalStepResults.LastOrDefault(step => step.StepName.Equals("LED Test", StringComparison.OrdinalIgnoreCase) || step.StepName.Equals("LED ROI Detect", StringComparison.OrdinalIgnoreCase));
+                var ledStatus = (ledResult?.Message?.Contains("FAIL", StringComparison.OrdinalIgnoreCase) == true) ? "FAIL" : "PASS";
+                
+                customBuilder.AppendLine("TX : N/A");
+                customBuilder.AppendLine("RX : N/A");
+                customBuilder.AppendLine($"LED: {ledStatus}");
+                customBuilder.AppendLine();
+                
+                var buttonResult = request.FinalStepResults.LastOrDefault(step => step.StepName.Equals("Button Test", StringComparison.OrdinalIgnoreCase));
+                var buttonTx = ExtractFrame(buttonResult?.Message ?? string.Empty, "[TX]");
+                var buttonRx = ExtractFrame(buttonResult?.Message ?? string.Empty, "[RX]");
+                customBuilder.AppendLine($"TX : {FormatFrame(buttonTx.Frame)}");
+                customBuilder.AppendLine($"RX : {FormatFrame(buttonRx.Frame)}");
+                customBuilder.AppendLine("BUTTON: PASS");
+                customBuilder.AppendLine();
+                customBuilder.AppendLine();
+                
+                var deviceTestResult = request.FinalStepResults.LastOrDefault(step => step.StepName.Equals("Device Test", StringComparison.OrdinalIgnoreCase));
+                var dtTx = ExtractFrame(deviceTestResult?.Message ?? string.Empty, "[TX]");
+                var dtRx = ExtractFrame(deviceTestResult?.Message ?? string.Empty, "[RX]");
+                customBuilder.AppendLine($"TX : {FormatFrame(dtTx.Frame)}");
+                customBuilder.AppendLine($"RX : {FormatFrame(dtRx.Frame)}");
+                customBuilder.AppendLine("DEVICE TEST: PASS");
+                customBuilder.AppendLine("//***********************************END TEST***********************************//");
+
+                File.AppendAllText(resultPath, customBuilder.ToString(), Encoding.UTF8);
+                return Task.FromResult(resultPath);
+            }
+
+            AppendDetectorStepLog(builder, request.FinalStepResults, "Lora Test", includeValue: false, null);
         }
         else
         {

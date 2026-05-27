@@ -14,34 +14,59 @@ namespace FCT.G6T.Application.Services;
 
 public class BellDeviceTestService : IBellDeviceTestService
 {
+    private readonly int _g6tBaudRate;
     private readonly int _detectorBaudRate;
+    private readonly TimeSpan _ackTimeout;
     private readonly TimeSpan _detectorAckTimeout;
-    private readonly ILightBellAdapter _lightBellAdapter;
+    private readonly TimeSpan _ledDetectTimeout;
+    private readonly TimeSpan _ledDetectPollDelay;
+    private readonly TestOrchestrator _testOrchestrator;
+    private readonly IG6TAdapter _g6tAdapter;
+    private readonly IDetectorAdapter _detectorAdapter;
+    private readonly ICameraPreviewAppService _cameraPreview;
+    private readonly ILedDetectionService _ledDetectionService;
     private readonly ILogger<BellDeviceTestService> _logger;
 
     public BellDeviceTestService(
-        ILightBellAdapter lightBellAdapter,
+        TestOrchestrator testOrchestrator,
+        IG6TAdapter g6tAdapter,
+        IDetectorAdapter detectorAdapter,
+        ICameraPreviewAppService cameraPreview,
+        ILedDetectionService ledDetectionService,
         ILogger<BellDeviceTestService> logger,
+        int g6tBaudRate,
         int detectorBaudRate,
-        TimeSpan detectorAckTimeout)
+        TimeSpan ackTimeout,
+        TimeSpan detectorAckTimeout,
+        TimeSpan ledDetectTimeout,
+        TimeSpan ledDetectPollDelay)
     {
-        _lightBellAdapter = lightBellAdapter;
+        _testOrchestrator = testOrchestrator;
+        _g6tAdapter = g6tAdapter;
+        _detectorAdapter = detectorAdapter;
+        _cameraPreview = cameraPreview;
+        _ledDetectionService = ledDetectionService;
         _logger = logger;
+        _g6tBaudRate = g6tBaudRate;
         _detectorBaudRate = detectorBaudRate;
+        _ackTimeout = ackTimeout;
         _detectorAckTimeout = detectorAckTimeout;
+        _ledDetectTimeout = ledDetectTimeout;
+        _ledDetectPollDelay = ledDetectPollDelay;
     }
 
-    public bool IsConnected => false;
-    public bool IsDetectorConnected => _lightBellAdapter.IsConnected;
+    public bool IsConnected => _g6tAdapter.IsConnected;
+    
+    public bool IsDetectorConnected => _detectorAdapter.IsConnected;
 
     public Task ConnectAsync(string g6tComPort, CancellationToken ct = default)
     {
-        return Task.CompletedTask;
+        return _g6tAdapter.ConnectAsync(g6tComPort, _g6tBaudRate, ct);
     }
 
     public Task DisconnectAsync(CancellationToken ct = default)
     {
-        return Task.CompletedTask;
+        return _g6tAdapter.DisconnectAsync(ct);
     }
 
     public Task ConnectDetectorAsync(string detectorComPort, CancellationToken ct = default)
@@ -51,12 +76,17 @@ public class BellDeviceTestService : IBellDeviceTestService
             throw new ArgumentException("Chua chon DT COM.", nameof(detectorComPort));
         }
 
-        return _lightBellAdapter.ConnectAsync(detectorComPort, _detectorBaudRate, ct);
+        if (_g6tAdapter.IsConnected && string.Equals(_g6tAdapter.ConnectedComPort, detectorComPort, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException($"DT COM trung voi G6T COM ({detectorComPort}). Hay chon cong khac.");
+        }
+
+        return _detectorAdapter.ConnectAsync(detectorComPort, _detectorBaudRate, ct);
     }
 
     public Task DisconnectDetectorAsync(CancellationToken ct = default)
     {
-        return _lightBellAdapter.DisconnectAsync(ct);
+        return _detectorAdapter.DisconnectAsync(ct);
     }
 
     public async Task<IReadOnlyList<TestStepResult>> RunStartSequenceAsync(
@@ -70,25 +100,42 @@ public class BellDeviceTestService : IBellDeviceTestService
     {
         var results = new List<TestStepResult>();
 
+        // ========================================
+        // Step 1: Ket noi G6T COM
+        // ========================================
+        if (string.IsNullOrWhiteSpace(g6tComPort))
+        {
+            throw new ArgumentException("Chua chon G6T COM.", nameof(g6tComPort));
+        }
+
+        if (!_g6tAdapter.IsConnected)
+        {
+            await _g6tAdapter.ConnectAsync(g6tComPort, _g6tBaudRate, ct).ConfigureAwait(false);
+            progress?.Report($"[STEP] Ket noi G6T COM: {g6tComPort}");
+        }
+
+        // ========================================
+        // Step 2: Ket noi DT COM (UART)
+        // ========================================
         if (string.IsNullOrWhiteSpace(detectorComPort))
         {
             throw new ArgumentException("Chua chon DT COM.", nameof(detectorComPort));
         }
 
-        if (!_lightBellAdapter.IsConnected)
+        if (!_detectorAdapter.IsConnected)
         {
             try
             {
-                await _lightBellAdapter.ConnectAsync(detectorComPort, _detectorBaudRate, ct).ConfigureAwait(false);
-                progress?.Report($"[STEP] Ket noi DT COM: {detectorComPort}");
+                await _detectorAdapter.ConnectAsync(detectorComPort, _detectorBaudRate, ct).ConfigureAwait(false);
+                progress?.Report($"[STEP] Ket noi DT COM (UART): {detectorComPort} @ {_detectorBaudRate}");
             }
             catch (Exception ex) when (ex is InvalidOperationException or HardwareException or UnauthorizedAccessException or IOException)
             {
-                var message = $"[ACK][FAIL] DT COM - Khong mo duoc {detectorComPort}: {ex.Message}";
+                var message = $"[ACK][FAIL] DT COM (UART) - Khong mo duoc {detectorComPort}: {ex.Message}";
                 progress?.Report(message);
                 results.Add(new TestStepResult
                 {
-                    StepName = "DT COM",
+                    StepName = "DT COM (UART)",
                     IsPassed = false,
                     Message = message,
                 });
@@ -97,184 +144,450 @@ public class BellDeviceTestService : IBellDeviceTestService
         }
         else
         {
-            progress?.Report($"[STEP] DT COM da ket noi: {_lightBellAdapter.ConnectedComPort}");
+            // Kiem tra xem DT COM da ket noi co dung cong khong
+            if (!string.Equals(_detectorAdapter.ConnectedComPort, detectorComPort, StringComparison.OrdinalIgnoreCase))
+            {
+                var message = $"[ACK][FAIL] DT COM (UART) - Da ket noi {_detectorAdapter.ConnectedComPort}, khong phai {detectorComPort}";
+                progress?.Report(message);
+                results.Add(new TestStepResult
+                {
+                    StepName = "DT COM (UART)",
+                    IsPassed = false,
+                    Message = message,
+                });
+                return results;
+            }
+            progress?.Report($"[STEP] DT COM (UART) da ket noi: {_detectorAdapter.ConnectedComPort}");
         }
 
-        progress?.Report($"[STEP] Lora Test: gui GL302A RUN_SINGLE_TEST 0x40 toi chuong den, cho phan hoi {_detectorAckTimeout.TotalSeconds:0.#}s moi lan");
-        var loraResult = await ExecuteDetectorReadStepAsync(
-            stepName: "Lora Test",
-            readFunc: token => _lightBellAdapter.RunSingleTestAsync(Gl302AProductionTestId.LoraRfPeer, null, null, token),
-            validateFunc: ValidateLightBellTestResponse,
-            progress: progress,
-            ct: ct).ConfigureAwait(false);
-        results.Add(loraResult);
+        // ========================================
+        // Step 3: Bat camera preview
+        // ========================================
+        if (!_cameraPreview.IsRunning)
+        {
+            _cameraPreview.StartPreview();
+            progress?.Report("[STEP] Bat camera preview de detect LED ROI");
+        }
+
+        // ========================================
+        // Step 4: G6T Power On + Camera detect LED ROI
+        // ========================================
+        progress?.Report("[STEP] Cap nguon: gui Power On toi G6T, cho ACK");
+        progress?.Report("[STEP] LED ROI Detect: cho detect ROI3=Green+Orange, ROI2=Blue+Red");
+
+        // 4a. G6T Power On
+        TestStepResult powerOnResult;
+        try
+        {
+            using var powerCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            powerCts.CancelAfter(_ackTimeout);
+            var response = await _testOrchestrator.PowerOnAsync(powerCts.Token).ConfigureAwait(false);
+            var powerPassed = response.IsSuccess;
+            var powerMessage = powerPassed
+                ? "[ACK][PASS] Cap nguon - G6T ACK OK"
+                : $"[ACK][FAIL] Cap nguon - G6T response: Status={response.Status}";
+            progress?.Report(powerMessage);
+            powerOnResult = new TestStepResult
+            {
+                StepName = "Cap nguon",
+                IsPassed = powerPassed,
+                Message = powerMessage,
+            };
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or TimeoutException or HardwareException or InvalidOperationException)
+        {
+            var powerMessage = $"[ACK][FAIL] Cap nguon - {ex.Message}";
+            progress?.Report(powerMessage);
+            powerOnResult = new TestStepResult
+            {
+                StepName = "Cap nguon",
+                IsPassed = false,
+                Message = powerMessage,
+            };
+        }
+
+        results.Add(powerOnResult);
+
+        if (!powerOnResult.IsPassed)
+        {
+            progress?.Report("[ACK][FAIL] LED Test - dung flow vi G6T Power On that bai.");
+            return results;
+        }
+
+        // 4b. Camera detect LED ROI (ROI2 va ROI3)
+        progress?.Report("[STEP] LED Test: Camera detect ROI2 va ROI3");
+        TestStepResult ledDetectResult;
+        try
+        {
+            ledDetectResult = await _ledDetectionService.DetectBellLedColorsAsync(
+                roi1,
+                buttonRois,
+                _ledDetectTimeout,
+                _ledDetectPollDelay,
+                progress,
+                ct).ConfigureAwait(false);
+
+            var ledTestMessage = ledDetectResult.IsPassed
+                ? "[ACK][PASS] LED Test - Camera ROI PASS (ROI3=Green+Orange, ROI2=Blue+Red)"
+                : $"[ACK][FAIL] LED Test - Camera ROI FAIL: {ledDetectResult.Message}";
+
+            if (!ledDetectResult.IsPassed)
+            {
+                // FAIL - report ngay va dung flow
+                progress?.Report(ledTestMessage);
+                results.Add(new TestStepResult
+                {
+                    StepName = "LED Test",
+                    IsPassed = false,
+                    Message = ledTestMessage,
+                });
+                progress?.Report("[ACK][FAIL] LED Test - dung flow vi chua detect duoc LED.");
+                return results;
+            }
+
+            // PASS - delay 1s truoc khi report
+            progress?.Report("[INFO] LED Test PASS - delay 1s truoc khi hien thi ket qua");
+            await Task.Delay(TimeSpan.FromSeconds(1), ct).ConfigureAwait(false);
+            
+            // Sau khi delay, moi report PASS
+            progress?.Report(ledTestMessage);
+            results.Add(new TestStepResult
+            {
+                StepName = "LED Test",
+                IsPassed = true,
+                Message = ledTestMessage,
+            });
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or TimeoutException)
+        {
+            var ledTestMessage = $"[ACK][FAIL] LED Test - {ex.Message}";
+            progress?.Report(ledTestMessage);
+            results.Add(new TestStepResult
+            {
+                StepName = "LED Test",
+                IsPassed = false,
+                Message = ledTestMessage,
+            });
+            return results;
+        }
+
+        // ========================================
+        // Step 5: Button Test (Test nut nhan thuong)
+        // PC gui TestButton 0x02 toi G6T, cho ACK 15s. Retry 1 lan neu fail (khong delay).
+        // ========================================
+        progress?.Report("[STEP] Button Test: gui TestButton 0x02 toi G6T, cho ACK 15s (retry 1 lan)");
+
+        TestStepResult buttonTestResult = null!;
+        const int buttonMaxAttempts = 2;
+
+        for (var buttonAttempt = 1; buttonAttempt <= buttonMaxAttempts; buttonAttempt++)
+        {
+            if (buttonAttempt > 1)
+            {
+                progress?.Report($"[INFO] Button Test - retry lan {buttonAttempt} ngay lap tuc");
+            }
+
+            // Gui TestButton (0x02) toi G6T
+            try
+            {
+                using var buttonCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                buttonCts.CancelAfter(TimeSpan.FromSeconds(15));
+
+                progress?.Report($"[DEBUG] Button Test - attempt {buttonAttempt}: Sending TestButton 0x02 command...");
+                var g6tResponse = await _testOrchestrator.TestButtonBuzzerAsync(buttonCts.Token).ConfigureAwait(false);
+                
+                // Log chi tiet ban tin nhan duoc
+                progress?.Report($"[DEBUG] Button Test RX - Port: {g6tResponse.ComPort}, IsOpen: {g6tResponse.IsOpen}");
+                progress?.Report($"[DEBUG] Button Test TX Frame: {BitConverter.ToString(g6tResponse.TxFrame).Replace("-", " ")}");
+                progress?.Report($"[DEBUG] Button Test RX Frame: {BitConverter.ToString(g6tResponse.RxFrame).Replace("-", " ")}");
+                progress?.Report($"[DEBUG] Button Test Response - CommandId: 0x{(byte)g6tResponse.CommandId:X2} (expected: 0x02), Status: 0x{(byte)g6tResponse.Status:X2}, IsSuccess: {g6tResponse.IsSuccess}");
+                
+                var passed = g6tResponse.IsSuccess;
+                
+                // Chi report ket qua khi PASS hoac da het retry
+                if (passed)
+                {
+                    var message = $"[ACK][PASS] Button Test - G6T TestButton 0x02 ACK OK (CommandId=0x{(byte)g6tResponse.CommandId:X2}, Status=0x{(byte)g6tResponse.Status:X2})\r\n[TX] [G6T] {BitConverter.ToString(g6tResponse.TxFrame).Replace("-", " ")}\r\n[RX] [G6T] {BitConverter.ToString(g6tResponse.RxFrame).Replace("-", " ")}";
+                    progress?.Report(message);
+                    buttonTestResult = new TestStepResult
+                    {
+                        StepName = "Button Test",
+                        IsPassed = true,
+                        Message = message,
+                    };
+                    break;
+                }
+                else
+                {
+                    // Neu chua het retry, chi log INFO, chua report FAIL
+                    if (buttonAttempt < buttonMaxAttempts)
+                    {
+                        progress?.Report($"[INFO] Button Test - lan thu {buttonAttempt} that bai, CommandId=0x{(byte)g6tResponse.CommandId:X2}, Status=0x{(byte)g6tResponse.Status:X2}");
+                        progress?.Report($"[DEBUG] TX: {BitConverter.ToString(g6tResponse.TxFrame).Replace("-", " ")}");
+                        progress?.Report($"[DEBUG] RX: {BitConverter.ToString(g6tResponse.RxFrame).Replace("-", " ")}");
+                    }
+                    else
+                    {
+                        // Da het retry, report FAIL
+                        var message = $"[ACK][FAIL] Button Test - G6T response: CommandId=0x{(byte)g6tResponse.CommandId:X2}, Status=0x{(byte)g6tResponse.Status:X2}\r\n[TX] [G6T] {BitConverter.ToString(g6tResponse.TxFrame).Replace("-", " ")}\r\n[RX] [G6T] {BitConverter.ToString(g6tResponse.RxFrame).Replace("-", " ")}";
+                        progress?.Report(message);
+                        buttonTestResult = new TestStepResult
+                        {
+                            StepName = "Button Test",
+                            IsPassed = false,
+                            Message = message,
+                        };
+                    }
+                }
+            }
+            catch (Exception ex) when (ex is OperationCanceledException or TimeoutException or HardwareException or InvalidOperationException)
+            {
+                // Log chi tiet exception
+                progress?.Report($"[DEBUG] Button Test Exception - Type: {ex.GetType().Name}, Message: {ex.Message}");
+                if (ex.InnerException != null)
+                {
+                    progress?.Report($"[DEBUG] Button Test InnerException - Type: {ex.InnerException.GetType().Name}, Message: {ex.InnerException.Message}");
+                }
+                
+                // Neu chua het retry, chi log INFO, chua report FAIL
+                if (buttonAttempt < buttonMaxAttempts)
+                {
+                    progress?.Report($"[INFO] Button Test - lan thu {buttonAttempt} that bai: {ex.Message}");
+                }
+                else
+                {
+                    // Da het retry, report FAIL
+                    var message = $"[ACK][FAIL] Button Test - G6T TestButton 0x02: {ex.Message}";
+                    progress?.Report(message);
+                    buttonTestResult = new TestStepResult
+                    {
+                        StepName = "Button Test",
+                        IsPassed = false,
+                        Message = message,
+                    };
+                }
+            }
+        }
+
+        results.Add(buttonTestResult);
+
+        if (!buttonTestResult.IsPassed)
+        {
+            progress?.Report("[ACK][FAIL] Button Test - dung flow vi Button Test that bai.");
+            return results;
+        }
+
+        // ========================================
+        // Step 6: Device Test (LoRa, Battery, 5V) - G6T Protocol cho Bell
+        // PC gui frame 0x07 toi G6T, nhan response voi error code
+        // Neu fail, retry 5 lan, moi lan cach nhau 3s
+        // ========================================
+        progress?.Report("[STEP] Device Test: gui command 0x07 toi G6T, cho ACK (retry 5 lan neu fail)");
+
+        TestStepResult deviceTestResult = null!;
+        const int deviceMaxAttempts = 5;
+        const int deviceRetryDelaySeconds = 3;
+
+        for (var deviceAttempt = 1; deviceAttempt <= deviceMaxAttempts; deviceAttempt++)
+        {
+            if (deviceAttempt > 1)
+            {
+                progress?.Report($"[INFO] Device Test - retry lan {deviceAttempt}, delay {deviceRetryDelaySeconds}s...");
+                await Task.Delay(TimeSpan.FromSeconds(deviceRetryDelaySeconds), ct).ConfigureAwait(false);
+            }
+
+            try
+            {
+                using var deviceCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                deviceCts.CancelAfter(_detectorAckTimeout);
+                
+                // Gui command 0x07 (EmergencyButton) toi G6T
+                var command = new G6TCommand
+                {
+                    CommandId = G6TCommandId.EmergencyButton,
+                    Data = new byte[] { 0x00 },
+                };
+                
+                progress?.Report($"[STEP] Device Test (attempt {deviceAttempt}): gui frame 1F 2F 3F FF 00 07 00 E8 toi G6T");
+                var response = await _g6tAdapter.SendCommandAsync(command, deviceCts.Token).ConfigureAwait(false);
+                
+                // Log TX va RX frame
+                progress?.Report($"[DEBUG] Device Test TX Frame: {BitConverter.ToString(response.TxFrame).Replace("-", " ")}");
+                progress?.Report($"[DEBUG] Device Test RX Frame: {BitConverter.ToString(response.RxFrame).Replace("-", " ")}");
+                
+                // Parse error code tu response
+                // Response format: 1F 2F 3F FF 01 07 <ErrorCode> <BCC>
+                // ErrorCode: 0x00 = ALL OK, 0x01 = LoRa fail, 0x02 = Battery fail, 0x04 = 5V fail
+                // PASS: Chi FAIL khi co loi LoRa (bit 0x01)
+                // FAIL: Error = 0x01 (LoRa only) hoac 0x03 (LoRa + Battery)
+                var errorCode = response.RxFrame.Length >= 7 ? response.RxFrame[6] : (byte)0xFF;
+                
+                var hasLoraError = (errorCode & 0x01) != 0;
+                var passed = !hasLoraError; // Chi FAIL khi co loi LoRa
+                
+                string deviceMessage;
+                if (passed)
+                {
+                    // Parse chi tiet cac loi (neu co) nhung van PASS
+                    var warnings = new List<string>();
+                    if ((errorCode & 0x02) != 0) warnings.Add("Battery FAIL");
+                    if ((errorCode & 0x04) != 0) warnings.Add("5V FAIL");
+                    
+                    if (errorCode == 0x00)
+                    {
+                        deviceMessage = $"[ACK][PASS] Device Test - LoRa OK, Battery OK, 5V OK (Error=0x00)\r\n[TX] [G6T] {BitConverter.ToString(response.TxFrame).Replace("-", " ")}\r\n[RX] [G6T] {BitConverter.ToString(response.RxFrame).Replace("-", " ")}";
+                    }
+                    else
+                    {
+                        var warningDetail = string.Join(", ", warnings);
+                        deviceMessage = $"[ACK][PASS] Device Test - LoRa OK (Error=0x{errorCode:X2}: {warningDetail} - ignored)\r\n[TX] [G6T] {BitConverter.ToString(response.TxFrame).Replace("-", " ")}\r\n[RX] [G6T] {BitConverter.ToString(response.RxFrame).Replace("-", " ")}";
+                    }
+                    
+                    progress?.Report(deviceMessage);
+                    deviceTestResult = new TestStepResult
+                    {
+                        StepName = "Device Test",
+                        IsPassed = true,
+                        Message = deviceMessage,
+                    };
+                    break; // PASS - thoat khoi loop
+                }
+                else
+                {
+                    // Co loi LoRa - FAIL
+                    var errors = new List<string>();
+                    errors.Add("LoRa FAIL");
+                    if ((errorCode & 0x02) != 0) errors.Add("Battery FAIL");
+                    if ((errorCode & 0x04) != 0) errors.Add("5V FAIL");
+                    
+                    var errorDetail = string.Join(", ", errors);
+                    
+                    // Neu chua het retry, chi log INFO
+                    if (deviceAttempt < deviceMaxAttempts)
+                    {
+                        progress?.Report($"[INFO] Device Test - lan thu {deviceAttempt} that bai: Error=0x{errorCode:X2} ({errorDetail})");
+                    }
+                    else
+                    {
+                        // Da het retry, report FAIL
+                        deviceMessage = $"[ACK][FAIL] Device Test - Error=0x{errorCode:X2}: {errorDetail}";
+                        progress?.Report(deviceMessage);
+                        deviceTestResult = new TestStepResult
+                        {
+                            StepName = "Device Test",
+                            IsPassed = false,
+                            Message = deviceMessage,
+                        };
+                    }
+                }
+            }
+            catch (Exception ex) when (ex is OperationCanceledException or TimeoutException or HardwareException or InvalidOperationException or InvalidDataException)
+            {
+                // Neu chua het retry, chi log INFO
+                if (deviceAttempt < deviceMaxAttempts)
+                {
+                    progress?.Report($"[INFO] Device Test - lan thu {deviceAttempt} that bai: {ex.Message}");
+                }
+                else
+                {
+                    // Da het retry, report FAIL
+                    var deviceMessage = $"[ACK][FAIL] Device Test - {ex.Message}";
+                    progress?.Report(deviceMessage);
+                    deviceTestResult = new TestStepResult
+                    {
+                        StepName = "Device Test",
+                        IsPassed = false,
+                        Message = deviceMessage,
+                    };
+                }
+            }
+        }
+
+        results.Add(deviceTestResult);
 
         return results;
     }
 
-    public Task<IReadOnlyList<TestStepResult>> SendResetAsync(string g6tComPort, IProgress<string>? progress = null, CancellationToken ct = default)
+    public async Task<IReadOnlyList<TestStepResult>> SendResetAsync(string g6tComPort, IProgress<string>? progress = null, CancellationToken ct = default)
     {
-        IReadOnlyList<TestStepResult> results = Array.Empty<TestStepResult>();
-        return Task.FromResult(results);
-    }
+        var results = new List<TestStepResult>();
+        var restoreAckTimeout = TimeSpan.FromSeconds(2);
 
-    public Task PrepareOnConnectAsync(string g6tComPort, IProgress<string>? progress = null, CancellationToken ct = default)
-    {
-        return Task.CompletedTask;
-    }
-
-    private async Task<TestStepResult> ExecuteDetectorReadStepAsync(
-        string stepName,
-        Func<CancellationToken, Task<Gl302AResponse>> readFunc,
-        Func<Gl302AResponse, bool>? validateFunc,
-        IProgress<string>? progress,
-        CancellationToken ct)
-    {
+        // Send PowerOff
+        progress?.Report("[STEP] RESET: gui lenh Cap nguon OFF, cho ACK 2s");
         try
         {
-            progress?.Report($"[SENDING] {stepName} -> {_lightBellAdapter.ConnectedComPort}");
-            progress?.Report($"[WAITING] {stepName} - cho phan hoi {_detectorAckTimeout.TotalSeconds:0.#}s");
-
-            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            timeoutCts.CancelAfter(_detectorAckTimeout);
-
-            var response = await readFunc(timeoutCts.Token).ConfigureAwait(false);
-            var passed = validateFunc?.Invoke(response) ?? true;
-            var statusText = passed ? "PASS" : "FAIL";
-            var message =
-                $"[PORT][{response.ComPort}] IsOpen={_lightBellAdapter.IsConnected}{Environment.NewLine}" +
-                $"[TX][{response.ComPort}] {ToHex(response.TxFrame)}{Environment.NewLine}" +
-                $"[RX][{response.ComPort}] {ToHex(response.RxFrame)}{Environment.NewLine}" +
-                $"[ACK][{statusText}] {stepName} - Status={response.Status}, Command={response.Command}{FormatLightBellReport(response)}";
-            if (response.TraceLines.Count > 0)
-            {
-                message += Environment.NewLine + string.Join(
-                    Environment.NewLine,
-                    response.TraceLines.Select(line => $"[TRACE] {line}"));
-            }
-
-            _logger.LogInformation("{Message}", message);
+            using var powerCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            powerCts.CancelAfter(restoreAckTimeout);
+            var response = await _testOrchestrator.PowerOffAsync(powerCts.Token).ConfigureAwait(false);
+            var passed = response.IsSuccess;
+            var message = passed
+                ? "[ACK][PASS] Reset PowerOff - G6T ACK OK"
+                : $"[ACK][FAIL] Reset PowerOff - G6T response: Status={response.Status}";
             progress?.Report(message);
-            return new TestStepResult
+            results.Add(new TestStepResult
             {
-                StepName = stepName,
+                StepName = "Reset PowerOff",
                 IsPassed = passed,
                 Message = message,
-            };
+            });
         }
-        catch (OperationCanceledException)
+        catch (Exception ex) when (ex is OperationCanceledException or TimeoutException or HardwareException or InvalidOperationException)
         {
-            var message = ct.IsCancellationRequested
-                ? $"[ACK][FAIL] {stepName} - canceled"
-                : $"[ACK][FAIL] {stepName} - timeout";
-            _logger.LogWarning("{Message}", message);
+            var message = $"[ACK][FAIL] Reset PowerOff - {ex.Message}";
             progress?.Report(message);
-            return new TestStepResult
+            results.Add(new TestStepResult
             {
-                StepName = stepName,
+                StepName = "Reset PowerOff",
                 IsPassed = false,
                 Message = message,
-            };
+            });
         }
-        catch (Exception ex) when (ex is TimeoutException || ex is InvalidDataException || ex is InvalidOperationException)
-        {
-            var message = BuildInvalidFrameLog(stepName, ex.Message);
-            _logger.LogWarning("{Message}", message);
-            progress?.Report(message);
-            return new TestStepResult
-            {
-                StepName = stepName,
-                IsPassed = false,
-                Message = message,
-            };
-        }
+
+        return results;
     }
 
-    private static bool ValidateLightBellTestResponse(Gl302AResponse response)
+    /// <summary>
+    /// Not applicable for Bell device.
+    /// </summary>
+    public Task<IReadOnlyList<TestStepResult>> RunAfterFlashAsync(
+        string g6tComPort,
+        string detectorComPort,
+        string deviceType,
+        IProgress<string>? progress = null,
+        CancellationToken ct = default)
     {
-        if (response.Status != Gl302AResponseStatus.Success)
-        {
-            return false;
-        }
-
-        return response.TestReport is null || response.TestReport.Status == Gl302ATestResultStatus.Pass;
+        throw new NotSupportedException("Bell device does not use RunAfterFlashAsync.");
     }
 
-    private static string ToHex(byte[] data)
+    public async Task PrepareOnConnectAsync(string g6tComPort, IProgress<string>? progress = null, CancellationToken ct = default)
     {
-        if (data is null || data.Length == 0)
+        // Immediately put DUT into safe initial state after connect without blocking on ACK.
+        var powerOffCommand = new G6TCommand
         {
-            return "<empty>";
-        }
+            CommandId = G6TCommandId.PowerControl,
+            Data = new byte[] { (byte)G6TPowerState.Off },
+        };
 
-        return string.Join(" ", data.Select(x => x.ToString("X2")));
-    }
+        progress?.Report("[STEP] RESET: gui lenh Cap nguon OFF (no-ack)");
+        await _g6tAdapter.SendCommandNoAckAsync(powerOffCommand, ct).ConfigureAwait(false);
 
-    private static string FormatDetectorValue(string value)
-    {
-        if (string.IsNullOrEmpty(value))
+        var calibOffCommand = new G6TCommand
         {
-            return "<empty>";
-        }
+            CommandId = G6TCommandId.SetCalibPin,
+            Data = new[] { (byte)G6TCalibPinState.Unset },
+        };
 
-        var builder = new System.Text.StringBuilder();
-        foreach (var ch in value)
+        progress?.Report("[STEP] RESET: gui lenh Set Calib Pin OFF (no-ack)");
+        await _g6tAdapter.SendCommandNoAckAsync(calibOffCommand, ct).ConfigureAwait(false);
+
+        var uartOffCommand = new G6TCommand
         {
-            builder.Append(ch == (char)1 ? "<SOH>" : ch);
-        }
+            CommandId = G6TCommandId.RelayOutput,
+            Data = new byte[] { 0x05, 0x00 },
+        };
 
-        return builder.ToString();
-    }
-
-    private static string FormatLightBellReport(Gl302AResponse response)
-    {
-        if (response.TestReport is null)
-        {
-            return response.EncryptedPayload.Length > 0 && response.Payload.Length == 0
-                ? ", Report=<encrypted>"
-                : string.Empty;
-        }
-
-        var report = response.TestReport;
-        return $", TestId=0x{report.TestId:X2}, Result={report.Status}, Name={report.Name}, Detail={report.Detail}";
-    }
-
-    private static string BuildInvalidFrameLog(string stepName, string rawError)
-    {
-        var parts = rawError.Split(" | ", StringSplitOptions.RemoveEmptyEntries);
-
-        var tx = parts.FirstOrDefault(x => x.TrimStart().StartsWith("[TX]", StringComparison.OrdinalIgnoreCase));
-        var rx = parts.FirstOrDefault(x => x.TrimStart().StartsWith("[RX]", StringComparison.OrdinalIgnoreCase));
-        var portState = parts.FirstOrDefault(x => x.TrimStart().StartsWith("[PORT]", StringComparison.OrdinalIgnoreCase));
-
-        var reasonParts = parts.Where(x =>
-            !x.TrimStart().StartsWith("[TX]", StringComparison.OrdinalIgnoreCase) &&
-            !x.TrimStart().StartsWith("[RX]", StringComparison.OrdinalIgnoreCase) &&
-            !x.TrimStart().StartsWith("[PORT]", StringComparison.OrdinalIgnoreCase));
-
-        var reason = string.Join(" | ", reasonParts);
-        if (string.IsNullOrWhiteSpace(reason))
-        {
-            reason = "Frame khong hop le.";
-        }
-
-        var lines = new List<string>();
-        if (!string.IsNullOrWhiteSpace(tx))
-        {
-            lines.Add(tx.Trim());
-        }
-
-        if (!string.IsNullOrWhiteSpace(portState))
-        {
-            lines.Add(portState.Trim());
-        }
-
-        if (!string.IsNullOrWhiteSpace(rx))
-        {
-            lines.Add(rx.Trim());
-        }
-
-        lines.Add($"[ACK][FAIL] {stepName} - {reason.Trim()}");
-        return string.Join(Environment.NewLine, lines);
+        progress?.Report("[STEP] RESET: gui lenh UART OFF (no-ack)");
+        await _g6tAdapter.SendCommandNoAckAsync(uartOffCommand, ct).ConfigureAwait(false);
     }
 }
