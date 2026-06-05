@@ -85,10 +85,14 @@ public class DetectorAdapter : IDetectorAdapter
     // Theo Rule.md: PascalCase cho method, UPPER_SNAKE_CASE cho constant
     private const string ReadTemperatureValuePayload = "1.0.3()";
     private const string ReadTemperatureValuePrefix = "1.0.3(";
-    private const string ReadSmokeValuePayload = "1.0.5()";
-    private const string ReadSmokeValuePrefix = "1.0.5(";
+    private const string ReadSmokeValuePayload = "1.0.4()";
+    private const string ReadSmokeValuePrefix = "1.0.4(";
     private const string ReadLoraRssiPayload = "1.0.H()";
     private const string ReadLoraRssiPrefix = "1.0.H(";
+    private const string WriteSerialPayload = "1.0.1(111111111111)";
+    private const string WriteSerialPrefix = "1.0.1(";
+    private const string WriteQrPayloadPrefix = "1.0.F(";
+    private const string WriteQrResponsePrefix = "1.0.F(";
 
     public Task<DetectorResponse> ReadTemperatureValueAsync(CancellationToken ct = default)
     {
@@ -120,9 +124,35 @@ public class DetectorAdapter : IDetectorAdapter
         return ReadLoraRssiAsync(ct);
     }
 
+    public Task<DetectorResponse> WriteSerialAsync(CancellationToken ct = default)
+    {
+        return SendDetectorAckCommandAsync(WriteSerialPayload, ct);
+    }
+
+    public Task<DetectorResponse> WriteQrAsync(string qrValue, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(qrValue))
+        {
+            throw new ArgumentException("QR value khong duoc rong.", nameof(qrValue));
+        }
+
+        var normalizedQrValue = qrValue.Trim();
+        if (normalizedQrValue.Any(ch => ch < 0x20 || ch > 0x7E || ch is '(' or ')'))
+        {
+            throw new ArgumentException("QR value chi duoc chua ky tu ASCII in duoc va khong chua dau ngoac.", nameof(qrValue));
+        }
+
+        return SendDetectorAckCommandAsync($"{WriteQrPayloadPrefix}{normalizedQrValue})", ct);
+    }
+
     private async Task<DetectorResponse> SendReadCommandAsync(string payload, string expectedPrefix, CancellationToken ct)
     {
-        var tx = BuildRequest(payload);
+        return await SendDetectorCommandAsync((byte)'R', payload, expectedPrefix, ct).ConfigureAwait(false);
+    }
+
+    private async Task<DetectorResponse> SendDetectorCommandAsync(byte command, string payload, string expectedPrefix, CancellationToken ct)
+    {
+        var tx = BuildRequest(command, payload);
         var portName = string.IsNullOrWhiteSpace(_connectedComPort) ? "UNKNOWN" : _connectedComPort;
         Exception? lastError = null;
         var traceLines = new List<string>();
@@ -213,6 +243,117 @@ public class DetectorAdapter : IDetectorAdapter
         throw lastError ?? new TimeoutException($"Detector timeout | [TX][{portName}] {ToHex(tx)} | [RX][{portName}] <empty>");
     }
 
+    private async Task<DetectorResponse> SendDetectorAckCommandAsync(string payload, CancellationToken ct)
+    {
+        var tx = BuildRequest((byte)'W', payload);
+        var portName = string.IsNullOrWhiteSpace(_connectedComPort) ? "UNKNOWN" : _connectedComPort;
+        Exception? lastError = null;
+        var traceLines = new List<string>();
+
+        for (var attempt = 1; attempt <= _retryCount + 1; attempt++)
+        {
+            var txMessage = $"DT TX [{portName}] attempt {attempt}: {ToHex(tx)}";
+            traceLines.Add(txMessage);
+            _logger.LogInformation("{Message}", txMessage);
+            Trace?.Invoke(this, new DetectorTraceEventArgs(txMessage));
+
+            try
+            {
+                await _port.SendAsync(tx, CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (HalHardwareException ex)
+            {
+                throw new DomainHardwareException($"Detector COM {portName} hardware error while sending frame.", ex);
+            }
+
+            using var attemptCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            attemptCts.CancelAfter(_ackTimeout);
+
+            byte[] rx;
+            try
+            {
+                rx = await _port.ReceiveUntilIdleAsync(TimeSpan.FromMilliseconds(20), 1, attemptCts.Token).ConfigureAwait(false);
+            }
+            catch (HalHardwareException ex)
+            {
+                throw new DomainHardwareException($"Detector COM {portName} hardware error while receiving write ACK.", ex);
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+                lastError = new TimeoutException($"Detector timeout | [TX][{portName}] {ToHex(tx)} | [RX][{portName}] <empty>");
+                if (attempt <= _retryCount)
+                {
+                    var retryMessage = $"DT RX [{portName}] attempt {attempt}: timeout/invalid frame, retry after {InvalidFrameRetryDelay.TotalSeconds:0.#}s";
+                    traceLines.Add(retryMessage);
+                    _logger.LogWarning("{Message}", retryMessage);
+                    Trace?.Invoke(this, new DetectorTraceEventArgs(retryMessage));
+                    await Task.Delay(InvalidFrameRetryDelay, ct).ConfigureAwait(false);
+                    continue;
+                }
+
+                break;
+            }
+            catch (TimeoutException ex)
+            {
+                lastError = ex;
+                if (attempt <= _retryCount)
+                {
+                    var retryMessage = $"DT RX [{portName}] attempt {attempt}: timeout/invalid frame, retry after {InvalidFrameRetryDelay.TotalSeconds:0.#}s";
+                    traceLines.Add(retryMessage);
+                    _logger.LogWarning("{Message}", retryMessage);
+                    Trace?.Invoke(this, new DetectorTraceEventArgs(retryMessage));
+                    await Task.Delay(InvalidFrameRetryDelay, ct).ConfigureAwait(false);
+                    continue;
+                }
+
+                break;
+            }
+
+            var rxMessage = $"DT RX [{portName}] attempt {attempt}: {ToHex(rx)}";
+            traceLines.Add(rxMessage);
+            _logger.LogDebug("{Message}", rxMessage);
+            Trace?.Invoke(this, new DetectorTraceEventArgs(rxMessage));
+
+            if (rx.Length > 0 && rx[0] == 0x06)
+            {
+                return new DetectorResponse
+                {
+                    ComPort = portName,
+                    TxFrame = tx,
+                    RxFrame = rx,
+                    Payload = "ACK",
+                    Value = "0x06",
+                    TraceLines = traceLines.ToList(),
+                };
+            }
+
+            if (rx.Length > 0 && rx[0] == 0x15)
+            {
+                return new DetectorResponse
+                {
+                    ComPort = portName,
+                    TxFrame = tx,
+                    RxFrame = rx,
+                    Payload = "NAK",
+                    Value = "0x15",
+                    TraceLines = traceLines.ToList(),
+                };
+            }
+
+            lastError = new InvalidDataException($"Write ACK khong hop le | [TX][{portName}] {ToHex(tx)} | [RX][{portName}] {ToHex(rx)}");
+            if (attempt <= _retryCount)
+            {
+                var retryMessage = $"DT RX [{portName}] attempt {attempt}: invalid write ACK, retry";
+                traceLines.Add(retryMessage);
+                _logger.LogWarning("{Message}", retryMessage);
+                Trace?.Invoke(this, new DetectorTraceEventArgs(retryMessage));
+                await Task.Delay(InvalidFrameRetryDelay, ct).ConfigureAwait(false);
+            }
+        }
+
+        throw lastError ?? new TimeoutException($"Detector timeout | [TX][{portName}] {ToHex(tx)} | [RX][{portName}] <empty>");
+    }
+
     private static string FormatDetectorValue(string value)
     {
         if (string.IsNullOrEmpty(value)) return "<empty>";
@@ -233,12 +374,12 @@ public class DetectorAdapter : IDetectorAdapter
         return sb.ToString();
     }
 
-    private static byte[] BuildRequest(string payload)
+    private static byte[] BuildRequest(byte command, string payload)
     {
         var body = new List<byte>
         {
             Soh,
-            (byte)'R',
+            command,
             (byte)'1',
             Stx,
         };

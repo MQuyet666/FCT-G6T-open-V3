@@ -289,6 +289,72 @@ public class G6TAdapter : IG6TAdapter
         throw lastException ?? new TimeoutException($"ACK timeout | [PORT][{portName}] IsOpen={_port.IsOpen} | [TX][{portName}] {BytesToHex(frame)} | [RX][{portName}] <empty>");
     }
 
+    /// <summary>
+    /// Đọc 1 frame G6T gửi về mà không gửi lệnh trước (dùng cho WDI ACK polling).
+    /// Trả về null nếu timeout hoặc frame không hợp lệ.
+    /// </summary>
+    public async Task<G6TResponse?> ReadRawFrameAsync(TimeSpan timeout, CancellationToken ct = default)
+    {
+        var portName = string.IsNullOrWhiteSpace(_connectedComPort) ? "UNKNOWN" : _connectedComPort;
+        using var timedCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timedCts.CancelAfter(timeout);
+
+        while (!timedCts.IsCancellationRequested)
+        {
+            byte[] raw;
+            try
+            {
+                raw = await _port.ReceiveAsync(timedCts.Token).ConfigureAwait(false);
+            }
+            catch (TimeoutException)
+            {
+                return null;
+            }
+            catch (OperationCanceledException)
+            {
+                if (ct.IsCancellationRequested)
+                    throw;
+                return null; // timeout from timedCts
+            }
+            catch (HalHardwareException ex)
+            {
+                throw new DomainHardwareException($"G6T COM {portName} hardware error while reading WDI ACK.", ex);
+            }
+
+            if (raw.Length < 8)
+                continue;
+
+            // Validate header
+            if (raw[0] != FrameHeader[0] || raw[1] != FrameHeader[1] ||
+                raw[2] != FrameHeader[2] || raw[3] != FrameHeader[3])
+                continue;
+
+            // Validate BCC
+            var bodyWithoutBcc = raw[..^1];
+            var expectedBcc = CalcBcc(bodyWithoutBcc);
+            if (expectedBcc != raw[^1])
+                continue;
+
+            var cmdId = (G6TCommandId)raw[5];
+            var status = (G6TStatus)raw[6];
+
+            _logger.LogDebug("G6T ReadRawFrame [{Port}]: CommandId=0x{Cmd:X2}, Status=0x{Status:X2}",
+                portName, (byte)cmdId, (byte)status);
+
+            return new G6TResponse
+            {
+                CommandId = cmdId,
+                Status = status,
+                ComPort = portName,
+                IsOpen = _port.IsOpen,
+                TxFrame = Array.Empty<byte>(),
+                RxFrame = raw,
+            };
+        }
+
+        return null;
+    }
+
     public async Task SendCommandNoAckAsync(G6TCommand command, CancellationToken ct = default)
     {
         var frame = BuildFrame(command);

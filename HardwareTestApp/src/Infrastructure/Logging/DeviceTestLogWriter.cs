@@ -41,38 +41,7 @@ public sealed class DeviceTestLogWriter : IDeviceTestLogWriter
         {
             if (request.AllPassed)
             {
-                var customBuilder = new StringBuilder();
-                customBuilder.AppendLine("//***********************************START TEST**********************************//");
-                customBuilder.AppendLine($"SERIAL : {FormatSerial(request.Serial)}");
-                customBuilder.AppendLine($"DATE TIME : {request.Timestamp:yyyy-MM-dd HH:mm:ss}");
-                customBuilder.AppendLine();
-                
-                var ledResult = request.FinalStepResults.LastOrDefault(step => step.StepName.Equals("LED Test", StringComparison.OrdinalIgnoreCase) || step.StepName.Equals("LED ROI Detect", StringComparison.OrdinalIgnoreCase));
-                var ledStatus = (ledResult?.Message?.Contains("FAIL", StringComparison.OrdinalIgnoreCase) == true) ? "FAIL" : "PASS";
-                
-                customBuilder.AppendLine("TX : N/A");
-                customBuilder.AppendLine("RX : N/A");
-                customBuilder.AppendLine($"LED: {ledStatus}");
-                customBuilder.AppendLine();
-                
-                var buttonResult = request.FinalStepResults.LastOrDefault(step => step.StepName.Equals("Button Test", StringComparison.OrdinalIgnoreCase));
-                var buttonTx = ExtractFrame(buttonResult?.Message ?? string.Empty, "[TX]");
-                var buttonRx = ExtractFrame(buttonResult?.Message ?? string.Empty, "[RX]");
-                customBuilder.AppendLine($"TX : {FormatFrame(buttonTx.Frame)}");
-                customBuilder.AppendLine($"RX : {FormatFrame(buttonRx.Frame)}");
-                customBuilder.AppendLine("BUTTON: PASS");
-                customBuilder.AppendLine();
-                customBuilder.AppendLine();
-                
-                var deviceTestResult = request.FinalStepResults.LastOrDefault(step => step.StepName.Equals("Device Test", StringComparison.OrdinalIgnoreCase));
-                var dtTx = ExtractFrame(deviceTestResult?.Message ?? string.Empty, "[TX]");
-                var dtRx = ExtractFrame(deviceTestResult?.Message ?? string.Empty, "[RX]");
-                customBuilder.AppendLine($"TX : {FormatFrame(dtTx.Frame)}");
-                customBuilder.AppendLine($"RX : {FormatFrame(dtRx.Frame)}");
-                customBuilder.AppendLine("DEVICE TEST: PASS");
-                customBuilder.AppendLine("//***********************************END TEST***********************************//");
-
-                File.AppendAllText(resultPath, customBuilder.ToString(), Encoding.UTF8);
+                File.AppendAllText(resultPath, BuildBellPassLog(request), Encoding.UTF8);
                 return Task.FromResult(resultPath);
             }
 
@@ -99,6 +68,127 @@ public sealed class DeviceTestLogWriter : IDeviceTestLogWriter
 
         File.AppendAllText(resultPath, builder.ToString(), Encoding.UTF8);
         return Task.FromResult(resultPath);
+    }
+
+    private static string BuildBellPassLog(DeviceTestLogRequest request)
+    {
+        var builder = new StringBuilder();
+        builder.AppendLine("//***********************************START TEST**********************************//");
+        builder.AppendLine();
+        builder.AppendLine($"DEVICE NAME : {GetDeviceLogName(request.DeviceType)}");
+        builder.AppendLine($"SERIAL      : {FormatSerial(request.Serial)}");
+        builder.AppendLine($"DATE TIME   : {request.Timestamp:yyyy-MM-dd HH:mm:ss}");
+        builder.AppendLine();
+
+        AppendBellPassStep(builder, request.FinalStepResults, "LED Test", "LED");
+        AppendBellPassStep(builder, request.FinalStepResults, "Buzzer Test", "BUZZER TEST");
+        AppendBellPassStep(builder, request.FinalStepResults, "NTC Test", "NTC TEST");
+        AppendBellPassStep(builder, request.FinalStepResults, "WiFi Link Test", "WIFI LINK TEST");
+        AppendBellPassSubStep(builder, request.FinalStepResults, "Button Test", "Button Test 1", "BUTTON 1");
+        AppendBellPassSubStep(builder, request.FinalStepResults, "Button Test", "Button Test 2", "BUTTON 2");
+        AppendBellPassSubStep(builder, request.FinalStepResults, "Button Test", "Button Test 3", "BUTTON 3");
+        AppendBellPassStep(builder, request.FinalStepResults, "Relay1 Test", "RELAY1 TEST");
+        AppendBellPassStep(builder, request.FinalStepResults, "Relay2 Test", "RELAY2 TEST");
+        AppendBellPassStep(builder, request.FinalStepResults, "WDI Test", "WDI TEST");
+
+        builder.AppendLine();
+        builder.AppendLine("//***********************************END TEST***********************************//");
+        return builder.ToString();
+    }
+
+    private static void AppendBellPassStep(
+        StringBuilder builder,
+        IReadOnlyList<TestStepResult> results,
+        string stepName,
+        string label)
+    {
+        var result = results.LastOrDefault(step => step.StepName.Equals(stepName, StringComparison.OrdinalIgnoreCase));
+        AppendG6TFrames(builder, result?.Message ?? string.Empty);
+        builder.AppendLine($"{label}: {FormatLabelStatus(result)}");
+        builder.AppendLine();
+    }
+
+    private static void AppendBellPassSubStep(
+        StringBuilder builder,
+        IReadOnlyList<TestStepResult> results,
+        string parentStepName,
+        string subStepName,
+        string label)
+    {
+        var parentResult = results.LastOrDefault(step => step.StepName.Equals(parentStepName, StringComparison.OrdinalIgnoreCase));
+        var message = ExtractMessageBlock(parentResult?.Message ?? string.Empty, subStepName);
+        AppendG6TFrames(builder, message);
+        builder.AppendLine($"{label}: {ExtractSubStepStatus(parentResult?.Message ?? string.Empty, subStepName)}");
+        builder.AppendLine();
+    }
+
+    private static void AppendG6TFrames(StringBuilder builder, string message)
+    {
+        foreach (var frameLine in ExtractG6TFrameLines(message))
+        {
+            builder.AppendLine(frameLine);
+        }
+    }
+
+    private static IReadOnlyList<string> ExtractG6TFrameLines(string message)
+    {
+        if (string.IsNullOrWhiteSpace(message))
+        {
+            return Array.Empty<string>();
+        }
+
+        return message
+            .Split(new[] { Environment.NewLine, "\n" }, StringSplitOptions.RemoveEmptyEntries)
+            .Select(line => line.Trim())
+            .Where(line => line.StartsWith("[TX][G6T]", StringComparison.OrdinalIgnoreCase) ||
+                           line.StartsWith("[RX][G6T]", StringComparison.OrdinalIgnoreCase))
+            .Select(line =>
+            {
+                var marker = line.StartsWith("[TX][G6T]", StringComparison.OrdinalIgnoreCase) ? "[TX][G6T]" : "[RX][G6T]";
+                var prefix = marker.StartsWith("[TX]", StringComparison.OrdinalIgnoreCase) ? "TX" : "RX";
+                return $"{prefix} : {line[marker.Length..].Trim()}";
+            })
+            .ToList();
+    }
+
+    private static string ExtractMessageBlock(string message, string blockName)
+    {
+        if (string.IsNullOrWhiteSpace(message))
+        {
+            return string.Empty;
+        }
+
+        var startMarker = $"[{blockName}]";
+        var start = message.IndexOf(startMarker, StringComparison.OrdinalIgnoreCase);
+        if (start < 0)
+        {
+            return string.Empty;
+        }
+
+        var next = message.IndexOf($"{Environment.NewLine}[Button Test", start + startMarker.Length, StringComparison.OrdinalIgnoreCase);
+        if (next < 0)
+        {
+            next = message.IndexOf("\n[Button Test", start + startMarker.Length, StringComparison.OrdinalIgnoreCase);
+        }
+
+        return next > start ? message[start..next] : message[start..];
+    }
+
+    private static string ExtractSubStepStatus(string message, string subStepName)
+    {
+        if (string.IsNullOrWhiteSpace(message))
+        {
+            return "FAIL";
+        }
+
+        var passMarker = $"{subStepName}=PASS";
+        if (message.Contains(passMarker, StringComparison.OrdinalIgnoreCase))
+        {
+            return "PASS";
+        }
+
+        var failMarker = $"{subStepName}=FAIL";
+        return message.Contains(failMarker, StringComparison.OrdinalIgnoreCase) ? "FAIL" : "FAIL";
     }
 
     private static string ResolveLogPath(string deviceType, string resultSuffix, DateTime timestamp)
@@ -230,6 +320,11 @@ public sealed class DeviceTestLogWriter : IDeviceTestLogWriter
 
     private static string GetDeviceLogName(string deviceType)
     {
+        if (deviceType.Equals("bell", StringComparison.OrdinalIgnoreCase))
+        {
+            return "Chu\u00f4ng \u0111\u00e8n";
+        }
+
         return deviceType.ToLowerInvariant() switch
         {
             "smoke" => "Đầu báo khói",

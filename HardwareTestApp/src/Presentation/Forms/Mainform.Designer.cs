@@ -37,6 +37,8 @@ namespace FCT.G6T.Presentation.Forms
             lblSerial = new Label();
             txtSerial = new TextBox();
             grpTest = new GroupBox();
+            panel2 = new Panel();
+            label1 = new Label();
             panel1 = new Panel();
             labelLedTest = new Label();
             labelButtonTest = new Label();
@@ -71,8 +73,7 @@ namespace FCT.G6T.Presentation.Forms
             txtLog = new RichTextBox();
             comboBox2 = new ComboBox();
             button6 = new Button();
-            label1 = new Label();
-            panel2 = new Panel();
+            button7 = new Button();
             grpTest.SuspendLayout();
             groupBox1.SuspendLayout();
             groupBox2.SuspendLayout();
@@ -86,12 +87,13 @@ namespace FCT.G6T.Presentation.Forms
             pnlCamera.Name = "pnlCamera";
             pnlCamera.Size = new Size(600, 385);
             pnlCamera.TabIndex = 0;
+            pnlCamera.Paint += pnlCamera_Paint_1;
             // 
             // btnStart
             // 
-            btnStart.Location = new Point(191, 519);
+            btnStart.Location = new Point(60, 519);
             btnStart.Name = "btnStart";
-            btnStart.Size = new Size(257, 88);
+            btnStart.Size = new Size(513, 88);
             btnStart.TabIndex = 2;
             btnStart.Text = "Start";
             btnStart.Click += btnStart_Click;
@@ -149,6 +151,26 @@ namespace FCT.G6T.Presentation.Forms
             grpTest.Text = "Test Results";
             grpTest.Enter += grpTest_Enter;
             // 
+            // panel2
+            // 
+            panel2.BackColor = Color.Gray;
+            panel2.Location = new Point(443, 33);
+            panel2.Name = "panel2";
+            panel2.Size = new Size(14, 15);
+            panel2.TabIndex = 6;
+            panel2.Visible = false;
+            // 
+            // label1
+            // 
+            label1.AutoSize = true;
+            label1.Location = new Point(310, 30);
+            label1.Name = "label1";
+            label1.Size = new Size(68, 20);
+            label1.TabIndex = 7;
+            label1.Text = "WDI Test";
+            label1.Visible = false;
+            label1.Click += label1_Click_1;
+            // 
             // panel1
             // 
             panel1.BackColor = Color.Gray;
@@ -170,7 +192,7 @@ namespace FCT.G6T.Presentation.Forms
             // labelButtonTest
             // 
             labelButtonTest.AutoSize = true;
-            labelButtonTest.Location = new Point(20, 60);
+            labelButtonTest.Location = new Point(20, 120);
             labelButtonTest.Name = "labelButtonTest";
             labelButtonTest.Size = new Size(83, 20);
             labelButtonTest.TabIndex = 1;
@@ -179,7 +201,7 @@ namespace FCT.G6T.Presentation.Forms
             // labelLoraTest
             // 
             labelLoraTest.AutoSize = true;
-            labelLoraTest.Location = new Point(20, 90);
+            labelLoraTest.Location = new Point(20, 60);
             labelLoraTest.Name = "labelLoraTest";
             labelLoraTest.Size = new Size(68, 20);
             labelLoraTest.TabIndex = 2;
@@ -188,7 +210,7 @@ namespace FCT.G6T.Presentation.Forms
             // labelReadValueTest
             // 
             labelReadValueTest.AutoSize = true;
-            labelReadValueTest.Location = new Point(20, 120);
+            labelReadValueTest.Location = new Point(20, 90);
             labelReadValueTest.Name = "labelReadValueTest";
             labelReadValueTest.Size = new Size(113, 20);
             labelReadValueTest.TabIndex = 3;
@@ -197,7 +219,7 @@ namespace FCT.G6T.Presentation.Forms
             // ledButtonTest
             // 
             ledButtonTest.BackColor = Color.Gray;
-            ledButtonTest.Location = new Point(215, 65);
+            ledButtonTest.Location = new Point(215, 125);
             ledButtonTest.Name = "ledButtonTest";
             ledButtonTest.Size = new Size(14, 15);
             ledButtonTest.TabIndex = 4;
@@ -205,7 +227,7 @@ namespace FCT.G6T.Presentation.Forms
             // ledLoraTest
             // 
             ledLoraTest.BackColor = Color.Gray;
-            ledLoraTest.Location = new Point(215, 95);
+            ledLoraTest.Location = new Point(215, 65);
             ledLoraTest.Name = "ledLoraTest";
             ledLoraTest.Size = new Size(14, 15);
             ledLoraTest.TabIndex = 5;
@@ -213,7 +235,7 @@ namespace FCT.G6T.Presentation.Forms
             // ledReadValueTest
             // 
             ledReadValueTest.BackColor = Color.Gray;
-            ledReadValueTest.Location = new Point(215, 125);
+            ledReadValueTest.Location = new Point(215, 95);
             ledReadValueTest.Name = "ledReadValueTest";
             ledReadValueTest.Size = new Size(14, 15);
             ledReadValueTest.TabIndex = 6;
@@ -443,7 +465,7 @@ namespace FCT.G6T.Presentation.Forms
             // 
             txtLog.Location = new Point(626, 509);
             txtLog.Name = "txtLog";
-            txtLog.Size = new Size(602, 117);
+            txtLog.Size = new Size(602, 322);
             txtLog.TabIndex = 12;
             txtLog.Text = "Log";
             txtLog.TextChanged += txtLog_TextChanged;
@@ -465,27 +487,19 @@ namespace FCT.G6T.Presentation.Forms
             button6.UseVisualStyleBackColor = true;
             button6.Click += button6_Click;
             // 
-            // label1
+            // button7
             // 
-            label1.AutoSize = true;
-            label1.Location = new Point(310, 30);
-            label1.Name = "label1";
-            label1.Size = new Size(68, 20);
-            label1.TabIndex = 7;
-            label1.Text = "WDI Test";
-            label1.Click += label1_Click_1;
-            // 
-            // panel2
-            // 
-            panel2.BackColor = Color.Gray;
-            panel2.Location = new Point(443, 33);
-            panel2.Name = "panel2";
-            panel2.Size = new Size(14, 15);
-            panel2.TabIndex = 6;
+            button7.Location = new Point(512, 718);
+            button7.Name = "button7";
+            button7.Size = new Size(102, 33);
+            button7.TabIndex = 28;
+            button7.Text = "Alarm";
+            button7.UseVisualStyleBackColor = true;
             // 
             // Mainform
             // 
-            ClientSize = new Size(1232, 628);
+            ClientSize = new Size(1232, 1013);
+            Controls.Add(button7);
             Controls.Add(button6);
             Controls.Add(groupBox4);
             Controls.Add(comboBox2);
@@ -569,5 +583,6 @@ namespace FCT.G6T.Presentation.Forms
         private Button button6;
         private Label label1;
         private Panel panel2;
+        private Button button7;
     }
 }

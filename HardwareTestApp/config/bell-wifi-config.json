@@ -1,0 +1,52 @@
+﻿{
+    "wifiProfiles":  [
+      {
+        "id": "default",
+        "name": "Factory WiFi Default",
+        "ssid": "XuongDT_3pha",
+        "password": "1234567890",
+        "description": "Default production WiFi",
+        "isDefault": true
+      }
+                     ],
+    "rs485Settings":  {
+                          "baudRate":  9600,
+                          "dataBits":  8,
+                          "parity":  "None",
+                          "stopBits":  1,
+                          "handshakeTimeout":  3000,
+                          "ackTimeout":  3000,
+                          "commandTimeout":  5000
+                      },
+    "wifiTestSettings":  {
+                             "minRssi":  -75,
+                             "waitForConnectionTimeout":  30000,
+                             "verifyConnectionRetry":  3,
+                             "verifyConnectionDelay":  3000,
+                             "initialWaitBeforeVerify":  5000
+                         },
+    "serverConfig":  {
+                         "defaultUri":  "mqtt://192.168.1.100:1883",
+                         "username":  "",
+                         "password":  "",
+                         "description":  "Cáº¥u hÃ¬nh MQTT broker máº·c Ä‘á»‹nh"
+                     },
+    "deviceConfig":  {
+                         "autoSetDeviceId":  true,
+                         "deviceIdPrefix":  "BELL",
+                         "autoSetMacAddress":  false
+                     },
+    "testSequence":  {
+                         "enableWifiConfig":  true,
+                         "enableServerConfig":  true,
+                         "verifyAfterConfig":  true,
+                         "clearDataAfterTest":  false
+                     },
+    "logging":  {
+                    "logRs485Frames":  true,
+                    "logWifiConfig":  true,
+                    "logDetailedErrors":  true,
+                    "saveLogToFile":  true,
+                    "logFilePath":  "logs/bell-wifi-config.log"
+                }
+}

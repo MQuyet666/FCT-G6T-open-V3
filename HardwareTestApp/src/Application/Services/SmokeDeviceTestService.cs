@@ -112,7 +112,8 @@ public class SmokeDeviceTestService : ISmokeDeviceTestService
         string deviceType,
         IReadOnlyList<RoiRegion>? buttonRois = null,
         IProgress<string>? progress = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        string? qrValue = null)
     {
         if (string.IsNullOrWhiteSpace(g6tComPort))
         {
@@ -157,7 +158,7 @@ public class SmokeDeviceTestService : ISmokeDeviceTestService
             results: powerResults,
             progress: null,
             ct: ct);
-        var ledDetectTask = _ledDetectionService.DetectSmokeLedColorsAsync(roi1, _ledDetectTimeout, _ledDetectPollDelay, progress, ct);
+        var ledDetectTask = _ledDetectionService.DetectSmokeLedColorsAsync(roi1, deviceType, _ledDetectTimeout, _ledDetectPollDelay, progress, ct);
 
         await Task.WhenAll(powerTask, ledDetectTask).ConfigureAwait(false);
 
@@ -186,52 +187,10 @@ public class SmokeDeviceTestService : ISmokeDeviceTestService
             return results;
         }
 
-        progress?.Report("[STEP] Button Test: gửi frame tới G6T, chờ ACK 15s");
-        TestStepResult? buttonTestResult = null;
-        const int maxAttempts = 2; // initial + 1 retry
-        for (var attempt = 1; attempt <= maxAttempts; attempt++)
-        {
-            if (attempt > 1)
-            {
-                progress?.Report($"[INFO] Button Test - retry attempt {attempt}");
-            }
+        progress?.Report("[STEP] LED Test PASS: cho 1s de thiet bi on dinh truoc khi chay Lora/Read Value.");
+        await Task.Delay(TimeSpan.FromSeconds(1), ct).ConfigureAwait(false);
 
-            buttonTestResult = await ExecuteCommandStepAsync(
-                stepName: "Button Test",
-                timeout: _buttonTestTimeout,
-                commandFunc: token => _testOrchestrator.TestButtonBuzzerAsync(token),
-                expectedCommandId: G6TCommandId.TestButton,
-                progress: progress,
-                ct: ct).ConfigureAwait(false);
-
-            results.Add(buttonTestResult);
-
-            if (buttonTestResult.IsPassed)
-            {
-                break;
-            }
-
-            // if not passed and we have remaining attempts, loop to retry
-            if (attempt < maxAttempts)
-            {
-                try
-                {
-                    await Task.Delay(150, ct).ConfigureAwait(false);
-                }
-                catch (OperationCanceledException)
-                {
-                    break;
-                }
-            }
-        }
-
-        if (buttonTestResult is null || !buttonTestResult.IsPassed)
-        {
-            progress?.Report("[STEP] Bỏ qua DT COM: Button Test FAIL.");
-            return results;
-        }
-
-        // After Button Test PASS, send UART_On frame to G6T (RelayOutput 0x08, data {0x05,0x01})
+        // After LED Test PASS, send UART_On frame to G6T (RelayOutput 0x08, data {0x05,0x01})
         progress?.Report("[STEP] UART_On: gửi frame tới G6T, chờ ACK 3s");
         var uartOnCmd = new G6TCommand { CommandId = G6TCommandId.RelayOutput, Data = new byte[] { 0x05, 0x01 } };
         var uartOnResult = await ExecuteCommandStepWithRetryAsync(
@@ -289,6 +248,56 @@ public class SmokeDeviceTestService : ISmokeDeviceTestService
             progress?.Report($"[STEP] DT COM đã kết nối: {_detectorAdapter.ConnectedComPort}");
         }
 
+        progress?.Report("[STEP] Write_seri: cho 1s truoc khi ghi serial mac dinh vao thiet bi.");
+        await Task.Delay(TimeSpan.FromSeconds(1), ct).ConfigureAwait(false);
+
+        progress?.Report("[STEP] Write_seri: ghi serial mac dinh vao thiet bi, cho ACK 0x06/0x15 trong 2s");
+        var writeSerialResult = await ExecuteDetectorReadStepAsync(
+            stepName: "Write Seri",
+            timeout: _detectorAckTimeout,
+            readFunc: token => _detectorAdapter.WriteSerialAsync(token),
+            validateFunc: response => response.RxFrame.Length > 0 && response.RxFrame[0] == 0x06,
+            progress: progress,
+            ct: ct).ConfigureAwait(false);
+        results.Add(writeSerialResult);
+        if (!writeSerialResult.IsPassed)
+        {
+            await TurnOffUartAndCalibBeforeButtonAsync(results, progress, ct).ConfigureAwait(false);
+            return results;
+        }
+
+        if (!string.IsNullOrWhiteSpace(qrValue))
+        {
+            progress?.Report("[STEP] Write_Qr: ghi gia tri QR vao thiet bi, cho ACK 0x06/0x15 trong 2s");
+            var writeQrResult = await ExecuteDetectorReadStepAsync(
+                stepName: "Write QR",
+                timeout: _detectorAckTimeout,
+                readFunc: token => _detectorAdapter.WriteQrAsync(qrValue, token),
+                validateFunc: response => response.RxFrame.Length > 0 && response.RxFrame[0] == 0x06,
+                progress: progress,
+                ct: ct).ConfigureAwait(false);
+            results.Add(writeQrResult);
+
+            if (!writeQrResult.IsPassed && IsDetectorNak(writeQrResult))
+            {
+                progress?.Report("[INFO] Write QR - received NAK 0x15, retry attempt 2");
+                writeQrResult = await ExecuteDetectorReadStepAsync(
+                    stepName: "Write QR",
+                    timeout: _detectorAckTimeout,
+                    readFunc: token => _detectorAdapter.WriteQrAsync(qrValue, token),
+                    validateFunc: response => response.RxFrame.Length > 0 && response.RxFrame[0] == 0x06,
+                    progress: progress,
+                    ct: ct).ConfigureAwait(false);
+                results.Add(writeQrResult);
+            }
+
+            if (!writeQrResult.IsPassed)
+            {
+                await TurnOffUartAndCalibBeforeButtonAsync(results, progress, ct).ConfigureAwait(false);
+                return results;
+            }
+        }
+
         var loraLabel = string.Equals(deviceType, "smoke", StringComparison.OrdinalIgnoreCase)
             ? "đầu báo khói"
             : "đầu báo nhiệt";
@@ -303,18 +312,119 @@ public class SmokeDeviceTestService : ISmokeDeviceTestService
         results.Add(loraResult);
         if (!loraResult.IsPassed)
         {
+            await TurnOffUartAndCalibBeforeButtonAsync(results, progress, ct).ConfigureAwait(false);
             return results;
         }
 
         var readValueResult = await ExecuteDetectorReadStepAsync(
             stepName: "Read Value Test",
             timeout: _detectorAckTimeout,
-            readFunc: ReadDetectorValueAsync,
-            validateFunc: ValidateDetectorValueResponse,
+            readFunc: token => ReadDetectorValueAsync(deviceType, token),
+            validateFunc: response => ValidateDetectorValueResponse(deviceType, response),
             progress: progress,
             ct: ct).ConfigureAwait(false);
         results.Add(readValueResult);
+        if (!readValueResult.IsPassed)
+        {
+            await TurnOffUartAndCalibBeforeButtonAsync(results, progress, ct).ConfigureAwait(false);
+            return results;
+        }
+
+        await TurnOffUartAndCalibBeforeButtonAsync(results, progress, ct).ConfigureAwait(false);
+
+        progress?.Report("[STEP] Da tat UART/Calib: cho 1s de thiet bi on dinh truoc khi chay Button Test.");
+        await Task.Delay(TimeSpan.FromSeconds(1), ct).ConfigureAwait(false);
+
+        var buttonTestResult = await RunButtonTestWithRetryAsync(results, progress, ct).ConfigureAwait(false);
+        if (!buttonTestResult.IsPassed)
+        {
+            progress?.Report("[STEP] Button Test FAIL.");
+        }
+
         return results;
+    }
+
+    private async Task<TestStepResult> RunButtonTestWithRetryAsync(
+        List<TestStepResult> results,
+        IProgress<string>? progress,
+        CancellationToken ct)
+    {
+        progress?.Report("[STEP] Button Test: gửi frame tới G6T, chờ ACK 15s");
+        TestStepResult? buttonTestResult = null;
+        const int maxAttempts = 2; // initial + 1 retry
+
+        for (var attempt = 1; attempt <= maxAttempts; attempt++)
+        {
+            if (attempt > 1)
+            {
+                progress?.Report($"[INFO] Button Test - retry attempt {attempt}");
+            }
+
+            buttonTestResult = await ExecuteCommandStepAsync(
+                stepName: "Button Test",
+                timeout: _buttonTestTimeout,
+                commandFunc: token => _testOrchestrator.TestButtonBuzzerAsync(token),
+                expectedCommandId: G6TCommandId.TestButton,
+                progress: progress,
+                ct: ct).ConfigureAwait(false);
+
+            results.Add(buttonTestResult);
+
+            if (buttonTestResult.IsPassed)
+            {
+                break;
+            }
+
+            if (attempt < maxAttempts)
+            {
+                try
+                {
+                    await Task.Delay(150, ct).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
+            }
+        }
+
+        return buttonTestResult ?? new TestStepResult
+        {
+            StepName = "Button Test",
+            IsPassed = false,
+            Message = "[ACK][FAIL] Button Test - canceled",
+        };
+    }
+
+    private async Task TurnOffUartAndCalibBeforeButtonAsync(
+        List<TestStepResult> results,
+        IProgress<string>? progress,
+        CancellationToken ct)
+    {
+        progress?.Report("[STEP] UART_OFF: gửi frame tới G6T, chờ ACK 3s");
+        var uartOffCommand = new G6TCommand
+        {
+            CommandId = G6TCommandId.RelayOutput,
+            Data = new byte[] { 0x05, 0x00 },
+        };
+        await ExecuteCommandStepWithRetryAsync(
+            stepName: "UART Off",
+            timeout: _ackTimeout,
+            commandFunc: token => _g6tAdapter.SendCommandAsync(uartOffCommand, token),
+            expectedCommandId: G6TCommandId.RelayOutput,
+            results: results,
+            progress: progress,
+            ct: ct).ConfigureAwait(false);
+
+        progress?.Report("[STEP] Calib Set OFF: gửi frame tới G6T, chờ ACK 3s");
+        await ExecuteCommandStepWithRetryAsync(
+            stepName: "Calib Set OFF",
+            timeout: _ackTimeout,
+            commandFunc: token => _testOrchestrator.SetCalibPinAsync(false, token),
+            expectedCommandId: G6TCommandId.SetCalibPin,
+            results: results,
+            progress: progress,
+            ct: ct).ConfigureAwait(false);
     }
 
     /// <inheritdoc/>
@@ -440,12 +550,34 @@ public class SmokeDeviceTestService : ISmokeDeviceTestService
         var readValueResult = await ExecuteDetectorReadStepAsync(
             stepName: "Read Value Test",
             timeout: _detectorAckTimeout,
-            readFunc: ReadDetectorValueAsync,
-            validateFunc: ValidateDetectorValueResponse,
+            readFunc: token => ReadDetectorValueAsync(deviceType, token),
+            validateFunc: response => ValidateDetectorValueResponse(deviceType, response),
             progress: progress,
             ct: ct).ConfigureAwait(false);
         results.Add(readValueResult);
         return results;
+    }
+
+    private Task<DetectorResponse> ReadDetectorValueAsync(string deviceType, CancellationToken ct)
+    {
+        return string.Equals(deviceType, "heat", StringComparison.OrdinalIgnoreCase)
+            ? _detectorAdapter.ReadTemperatureAsync(ct)
+            : ReadDetectorValueAsync(ct);
+    }
+
+    private bool ValidateDetectorValueResponse(string deviceType, DetectorResponse response)
+    {
+        return string.Equals(deviceType, "heat", StringComparison.OrdinalIgnoreCase)
+            ? response.Payload.StartsWith("1.0.3(", StringComparison.Ordinal) &&
+                response.Payload.EndsWith(")", StringComparison.Ordinal)
+            : ValidateDetectorValueResponse(response);
+    }
+
+    private static bool IsDetectorNak(TestStepResult result)
+    {
+        return result.Message.Contains("Value=0x15", StringComparison.OrdinalIgnoreCase) ||
+            result.Message.Contains("[RX]", StringComparison.OrdinalIgnoreCase) &&
+            result.Message.Contains(" 15", StringComparison.OrdinalIgnoreCase);
     }
 
     protected virtual Task<DetectorResponse> ReadDetectorValueAsync(CancellationToken ct)
@@ -455,7 +587,7 @@ public class SmokeDeviceTestService : ISmokeDeviceTestService
 
     protected virtual bool ValidateDetectorValueResponse(DetectorResponse response)
     {
-        return response.Payload.StartsWith("1.0.5(", StringComparison.Ordinal) &&
+        return response.Payload.StartsWith("1.0.4(", StringComparison.Ordinal) &&
             response.Payload.EndsWith(")", StringComparison.Ordinal);
     }
 
@@ -497,7 +629,7 @@ public class SmokeDeviceTestService : ISmokeDeviceTestService
                 Message = message,
             };
         }
-        catch (Exception ex) when (ex is TimeoutException || ex is InvalidDataException || ex is InvalidOperationException)
+        catch (Exception ex) when (ex is TimeoutException || ex is InvalidDataException || ex is InvalidOperationException || ex is ArgumentException)
         {
             var message = BuildInvalidFrameLog(stepName, ex.Message);
             progress?.Report(message);

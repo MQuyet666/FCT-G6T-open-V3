@@ -6,6 +6,7 @@ public interface ILedDetectionService
 {
     Task<TestStepResult> DetectSmokeLedColorsAsync(
         RoiRegion roi,
+        string deviceType,
         TimeSpan timeout,
         TimeSpan pollDelay,
         IProgress<string>? progress,
@@ -30,6 +31,24 @@ public interface ILedDetectionService
     Task<TestStepResult> DetectBellLedColorsAsync(
         RoiRegion roi,
         IReadOnlyList<RoiRegion>? bellRois,
+        TimeSpan timeout,
+        TimeSpan pollDelay,
+        IProgress<string>? progress,
+        CancellationToken ct = default);
+
+    Task<TestStepResult> DetectBellWdiRoi2Roi3Async(
+        RoiRegion roi,
+        IReadOnlyList<RoiRegion>? bellRois,
+        bool expectedOn,
+        TimeSpan timeout,
+        TimeSpan pollDelay,
+        IProgress<string>? progress,
+        CancellationToken ct = default);
+
+    Task<TestStepResult> DetectBellWdiBlinkAsync(
+        RoiRegion roi,
+        IReadOnlyList<RoiRegion>? bellRois,
+        int expectedBlinkCount,
         TimeSpan timeout,
         TimeSpan pollDelay,
         IProgress<string>? progress,

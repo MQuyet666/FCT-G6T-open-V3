@@ -17,7 +17,8 @@ public interface ISmokeDeviceTestService
         string deviceType,
         IReadOnlyList<RoiRegion>? buttonRois = null,
         IProgress<string>? progress = null,
-        CancellationToken ct = default);
+        CancellationToken ct = default,
+        string? qrValue = null);
 
     /// <summary>
     /// Run tests after RFP flash (skip LED Test, start from Button Test).

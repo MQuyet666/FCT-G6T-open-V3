@@ -11,5 +11,7 @@ public enum G6TCommandId : byte
     ActivateTheButton = 0x07,
     EmergencyButton = 0x07,
     RelayOutput = 0x08,
+    ReadInputStatus = 0x09,
+    ReadSensorSignal = 0x0A,
 }
 

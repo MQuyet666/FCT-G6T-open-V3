@@ -89,7 +89,8 @@ public class ButtonDeviceTestService : IButtonDeviceTestService
         string deviceType,
         IReadOnlyList<RoiRegion>? buttonRois = null,
         IProgress<string>? progress = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        string? qrValue = null)
     {
         if (string.IsNullOrWhiteSpace(g6tComPort))
         {
@@ -148,6 +149,150 @@ public class ButtonDeviceTestService : IButtonDeviceTestService
         if (!ledTestPassed)
         {
             progress?.Report("[ACK][FAIL] LED Test - dừng flow vì chưa đạt điều kiện.");
+            return results;
+        }
+
+        progress?.Report("[STEP] UART On: gui frame toi G6T, cho ACK 3s");
+        var uartOnCommand = new G6TCommand { CommandId = G6TCommandId.RelayOutput, Data = new byte[] { 0x05, 0x01 } };
+        var uartOnResult = await ExecuteCommandStepWithRetryAsync(
+            stepName: "UART On",
+            timeout: _ackTimeout,
+            commandFunc: token => _g6tAdapter.SendCommandAsync(uartOnCommand, token),
+            expectedCommandId: G6TCommandId.RelayOutput,
+            results: results,
+            progress: progress,
+            ct: ct).ConfigureAwait(false);
+        if (!uartOnResult.IsPassed)
+        {
+            return results;
+        }
+
+        progress?.Report("[STEP] Calib Set ON: gui frame toi G6T, cho ACK 3s");
+        var calibSetOnResult = await ExecuteCommandStepWithRetryAsync(
+            stepName: "Calib Set ON",
+            timeout: _ackTimeout,
+            commandFunc: token => _testOrchestrator.SetCalibPinAsync(true, token),
+            expectedCommandId: G6TCommandId.SetCalibPin,
+            results: results,
+            progress: progress,
+            ct: ct).ConfigureAwait(false);
+        if (!calibSetOnResult.IsPassed)
+        {
+            return results;
+        }
+
+        if (string.IsNullOrWhiteSpace(detectorComPort))
+        {
+            var message = "[ACK][FAIL] DT COM - Chua chon DT COM.";
+            progress?.Report(message);
+            results.Add(new TestStepResult
+            {
+                StepName = "DT COM",
+                IsPassed = false,
+                Message = message,
+            });
+            return results;
+        }
+
+        if (!_detectorAdapter.IsConnected)
+        {
+            try
+            {
+                await _detectorAdapter.ConnectAsync(detectorComPort, _detectorBaudRate, ct).ConfigureAwait(false);
+                progress?.Report($"[STEP] Ket noi DT COM: {detectorComPort}");
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or HardwareException or UnauthorizedAccessException or IOException)
+            {
+                var message = $"[ACK][FAIL] DT COM - Khong mo duoc {detectorComPort}: {ex.Message}";
+                progress?.Report(message);
+                results.Add(new TestStepResult
+                {
+                    StepName = "DT COM",
+                    IsPassed = false,
+                    Message = message,
+                });
+                return results;
+            }
+        }
+
+        progress?.Report($"[STEP] Write Serial: gui frame toi DT COM, cho phan hoi {_detectorAckTimeout.TotalSeconds:0.#}s moi lan");
+        var writeSerialResult = await ExecuteDetectorWriteStepAsync(
+            stepName: "Write Serial",
+            timeout: _detectorAckTimeout,
+            writeFunc: token => _detectorAdapter.WriteSerialAsync(token),
+            progress: progress,
+            ct: ct).ConfigureAwait(false);
+        results.Add(writeSerialResult);
+        if (!writeSerialResult.IsPassed)
+        {
+            progress?.Report("[ACK][FAIL] Write Serial - dừng flow.");
+            return results;
+        }
+
+        progress?.Report("[STEP] Write Serial: delay 1s");
+        await Task.Delay(TimeSpan.FromSeconds(1), ct).ConfigureAwait(false);
+
+        if (!string.IsNullOrWhiteSpace(qrValue))
+        {
+            progress?.Report($"[STEP] Write QR: gui frame toi DT COM, QR={qrValue}, cho phan hoi {_detectorAckTimeout.TotalSeconds:0.#}s moi lan");
+            var writeQrResult = await ExecuteDetectorWriteStepAsync(
+                stepName: "Write QR",
+                timeout: _detectorAckTimeout,
+                writeFunc: token => _detectorAdapter.WriteQrAsync(qrValue, token),
+                progress: progress,
+                ct: ct).ConfigureAwait(false);
+            results.Add(writeQrResult);
+            if (!writeQrResult.IsPassed)
+            {
+                progress?.Report("[ACK][FAIL] Write QR - dừng flow.");
+                return results;
+            }
+
+            progress?.Report("[STEP] Write QR: delay 1s");
+            await Task.Delay(TimeSpan.FromSeconds(1), ct).ConfigureAwait(false);
+        }
+
+        progress?.Report($"[STEP] Lora Test: gui frame toi DT COM, cho phan hoi {_detectorAckTimeout.TotalSeconds:0.#}s moi lan");
+        var loraResult = await ExecuteDetectorReadStepAsync(
+            stepName: "Lora Test",
+            timeout: _detectorAckTimeout,
+            readFunc: token => _detectorAdapter.ReadLoraAsync(token),
+            validateFunc: response => string.Equals(response.Payload, "1.0.H(\u0001)", StringComparison.Ordinal),
+            progress: progress,
+            ct: ct).ConfigureAwait(false);
+        results.Add(loraResult);
+        if (!loraResult.IsPassed)
+        {
+            progress?.Report("[ACK][FAIL] Lora Test - dừng flow.");
+            return results;
+        }
+
+        progress?.Report("[STEP] UART Off: gui frame toi G6T, cho ACK 3s");
+        var uartOffCommand = new G6TCommand { CommandId = G6TCommandId.RelayOutput, Data = new byte[] { 0x05, 0x00 } };
+        var uartOffResult = await ExecuteCommandStepWithRetryAsync(
+            stepName: "UART Off",
+            timeout: _ackTimeout,
+            commandFunc: token => _g6tAdapter.SendCommandAsync(uartOffCommand, token),
+            expectedCommandId: G6TCommandId.RelayOutput,
+            results: results,
+            progress: progress,
+            ct: ct).ConfigureAwait(false);
+        if (!uartOffResult.IsPassed)
+        {
+            return results;
+        }
+
+        progress?.Report("[STEP] Calib Set OFF: gui frame toi G6T, cho ACK 3s");
+        var calibSetOffResult = await ExecuteCommandStepWithRetryAsync(
+            stepName: "Calib Set OFF",
+            timeout: _ackTimeout,
+            commandFunc: token => _testOrchestrator.SetCalibPinAsync(false, token),
+            expectedCommandId: G6TCommandId.SetCalibPin,
+            results: results,
+            progress: progress,
+            ct: ct).ConfigureAwait(false);
+        if (!calibSetOffResult.IsPassed)
+        {
             return results;
         }
 
@@ -227,85 +372,6 @@ public class ButtonDeviceTestService : IButtonDeviceTestService
             }
         }
 
-        if (buttonTestResult is null || !buttonTestResult.IsPassed)
-        {
-            progress?.Report("[STEP] Button Test FAIL.");
-            return results;
-        }
-
-        progress?.Report("[STEP] Calib Set ON: gui frame toi G6T, cho ACK 3s");
-        var calibSetOnResult = await ExecuteCommandStepWithRetryAsync(
-            stepName: "Calib Set ON",
-            timeout: _ackTimeout,
-            commandFunc: token => _testOrchestrator.SetCalibPinAsync(true, token),
-            expectedCommandId: G6TCommandId.SetCalibPin,
-            results: results,
-            progress: progress,
-            ct: ct).ConfigureAwait(false);
-        if (!calibSetOnResult.IsPassed)
-        {
-            return results;
-        }
-
-        progress?.Report("[STEP] UART On: gui frame toi G6T, cho ACK 3s");
-        var uartOnCommand = new G6TCommand { CommandId = G6TCommandId.RelayOutput, Data = new byte[] { 0x05, 0x01 } };
-        var uartOnResult = await ExecuteCommandStepWithRetryAsync(
-            stepName: "UART On",
-            timeout: _ackTimeout,
-            commandFunc: token => _g6tAdapter.SendCommandAsync(uartOnCommand, token),
-            expectedCommandId: G6TCommandId.RelayOutput,
-            results: results,
-            progress: progress,
-            ct: ct).ConfigureAwait(false);
-        if (!uartOnResult.IsPassed)
-        {
-            return results;
-        }
-
-        if (string.IsNullOrWhiteSpace(detectorComPort))
-        {
-            var message = "[ACK][FAIL] DT COM - Chua chon DT COM.";
-            progress?.Report(message);
-            results.Add(new TestStepResult
-            {
-                StepName = "DT COM",
-                IsPassed = false,
-                Message = message,
-            });
-            return results;
-        }
-
-        if (!_detectorAdapter.IsConnected)
-        {
-            try
-            {
-                await _detectorAdapter.ConnectAsync(detectorComPort, _detectorBaudRate, ct).ConfigureAwait(false);
-                progress?.Report($"[STEP] Ket noi DT COM: {detectorComPort}");
-            }
-            catch (Exception ex) when (ex is InvalidOperationException or HardwareException or UnauthorizedAccessException or IOException)
-            {
-                var message = $"[ACK][FAIL] DT COM - Khong mo duoc {detectorComPort}: {ex.Message}";
-                progress?.Report(message);
-                results.Add(new TestStepResult
-                {
-                    StepName = "DT COM",
-                    IsPassed = false,
-                    Message = message,
-                });
-                return results;
-            }
-        }
-
-        progress?.Report($"[STEP] Lora Test: gui frame toi DT COM, cho phan hoi {_detectorAckTimeout.TotalSeconds:0.#}s moi lan");
-        var loraResult = await ExecuteDetectorReadStepAsync(
-            stepName: "Lora Test",
-            timeout: _detectorAckTimeout,
-            readFunc: token => _detectorAdapter.ReadLoraAsync(token),
-            validateFunc: response => string.Equals(response.Payload, "1.0.H(\u0001)", StringComparison.Ordinal),
-            progress: progress,
-            ct: ct).ConfigureAwait(false);
-        results.Add(loraResult);
-
         return results;
     }
 
@@ -330,6 +396,67 @@ public class ButtonDeviceTestService : IButtonDeviceTestService
                 $"[TX][{response.ComPort}] {ToHex(response.TxFrame)}{Environment.NewLine}" +
                 $"[RX][{response.ComPort}] {ToHex(response.RxFrame)}{Environment.NewLine}" +
                 $"[ACK][{statusText}] {stepName} - Value={FormatDetectorValue(response.Value)}";
+            if (response.TraceLines.Count > 0)
+            {
+                message += Environment.NewLine + string.Join(
+                    Environment.NewLine,
+                    response.TraceLines.Select(line => $"[TRACE] {line}"));
+            }
+
+            progress?.Report(message);
+            return new TestStepResult
+            {
+                StepName = stepName,
+                IsPassed = passed,
+                Message = message,
+            };
+        }
+        catch (OperationCanceledException)
+        {
+            var message = ct.IsCancellationRequested
+                ? $"[ACK][FAIL] {stepName} - canceled"
+                : $"[ACK][FAIL] {stepName} - timeout";
+            progress?.Report(message);
+            return new TestStepResult
+            {
+                StepName = stepName,
+                IsPassed = false,
+                Message = message,
+            };
+        }
+        catch (Exception ex) when (ex is TimeoutException || ex is InvalidDataException || ex is InvalidOperationException)
+        {
+            var message = BuildInvalidFrameLog(stepName, ex.Message);
+            progress?.Report(message);
+            return new TestStepResult
+            {
+                StepName = stepName,
+                IsPassed = false,
+                Message = message,
+            };
+        }
+    }
+
+    private async Task<TestStepResult> ExecuteDetectorWriteStepAsync(
+        string stepName,
+        TimeSpan timeout,
+        Func<CancellationToken, Task<DetectorResponse>> writeFunc,
+        IProgress<string>? progress,
+        CancellationToken ct)
+    {
+        try
+        {
+            progress?.Report($"[SENDING] {stepName} -> {_detectorAdapter.ConnectedComPort}");
+            progress?.Report($"[WAITING] {stepName} - cho phan hoi {timeout.TotalSeconds:0.#}s");
+
+            var response = await writeFunc(ct).ConfigureAwait(false);
+            var passed = response.Value == "0x06";
+            var statusText = passed ? "PASS" : "FAIL";
+            var message =
+                $"[PORT][{response.ComPort}] IsOpen={_detectorAdapter.IsConnected}{Environment.NewLine}" +
+                $"[TX][{response.ComPort}] {ToHex(response.TxFrame)}{Environment.NewLine}" +
+                $"[RX][{response.ComPort}] {ToHex(response.RxFrame)}{Environment.NewLine}" +
+                $"[ACK][{statusText}] {stepName} - ACK={response.Value}";
             if (response.TraceLines.Count > 0)
             {
                 message += Environment.NewLine + string.Join(

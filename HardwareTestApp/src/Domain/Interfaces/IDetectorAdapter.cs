@@ -12,5 +12,7 @@ public interface IDetectorAdapter : IDisposable
     Task<DetectorResponse> ReadTemperatureAsync(CancellationToken ct = default);
     Task<DetectorResponse> ReadSmokeAsync(CancellationToken ct = default);
     Task<DetectorResponse> ReadLoraAsync(CancellationToken ct = default);
+    Task<DetectorResponse> WriteSerialAsync(CancellationToken ct = default);
+    Task<DetectorResponse> WriteQrAsync(string qrValue, CancellationToken ct = default);
 }
 

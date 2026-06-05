@@ -15,6 +15,7 @@ namespace FCT.G6T.Presentation.Forms
     public partial class Mainform : Form
     {
         private readonly ICameraPreviewAppService _cameraPreviewService;
+        private readonly IBellDualCameraService _bellDualCameraService;
         private readonly IComPortProvider _comPortProvider;
         private readonly ISmokeDeviceTestService _smokeDeviceTestService;
         private readonly IHeatDeviceTestService _heatDeviceTestService;
@@ -27,11 +28,13 @@ namespace FCT.G6T.Presentation.Forms
         private readonly IFirmwareProgrammingService _firmwareProgrammingService;
         private readonly IFlashComPortService _flashComPortService;
         private readonly IRoiSettingsService _roiSettingsService;
+        private readonly ILedColorThresholdProvider _thresholdProvider;
         private readonly IRfpFlashAutomationService _rfpFlashService; // 🆕 RFP Flash Automation
-        private CameraPreviewControl _cameraPreview;
+        private CameraPreviewControl? _cameraPreview;
+        private BellCameraPreviewControl? _bellCameraPreview;
         private readonly Dictionary<string, Label> _testStatusLabels = new(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, Panel> _testStatusLeds = new(StringComparer.OrdinalIgnoreCase);
-        private string _currentDeviceType = "smoke";
+        private string _currentDeviceType = "heat";
         private bool _isRunningTest;
         private bool _isFlashing;
         private bool _powerAckPassed;
@@ -42,6 +45,7 @@ namespace FCT.G6T.Presentation.Forms
         private const int WmDeviceChange = 0x0219;
         private const int DbtDeviceArrival = 0x8000;
         private const int DbtDeviceRemoveComplete = 0x8004;
+        private static readonly bool EnableSmokeHeatRfpFlashAutomation = false;
 
         private enum TestFlowStatus
         {
@@ -55,6 +59,7 @@ namespace FCT.G6T.Presentation.Forms
             InitializeComponent();
 
             _cameraPreviewService = null!;
+            _bellDualCameraService = null!;
             _comPortProvider = null!;
             _smokeDeviceTestService = null!;
             _heatDeviceTestService = null!;
@@ -67,12 +72,15 @@ namespace FCT.G6T.Presentation.Forms
             _firmwareProgrammingService = null!;
             _flashComPortService = null!;
             _roiSettingsService = null!;
+            _thresholdProvider = null!;
             _rfpFlashService = null!; // 🆕 RFP Flash Automation
             _cameraPreview = null!;
+            _bellCameraPreview = null!;
         }
 
         public Mainform(
             ICameraPreviewAppService cameraPreviewService,
+            IBellDualCameraService bellDualCameraService,
             IComPortProvider comPortProvider,
             ISmokeDeviceTestService smokeDeviceTestService,
             IHeatDeviceTestService heatDeviceTestService,
@@ -85,11 +93,13 @@ namespace FCT.G6T.Presentation.Forms
             IFirmwareProgrammingService firmwareProgrammingService,
             IFlashComPortService flashComPortService,
             IRoiSettingsService roiSettingsService,
+            ILedColorThresholdProvider thresholdProvider,
             IRfpFlashAutomationService rfpFlashService) // 🆕 RFP Flash Automation
         {
             InitializeComponent();
 
             _cameraPreviewService = cameraPreviewService;
+            _bellDualCameraService = bellDualCameraService;
             _comPortProvider = comPortProvider;
             _smokeDeviceTestService = smokeDeviceTestService;
             _heatDeviceTestService = heatDeviceTestService;
@@ -102,11 +112,11 @@ namespace FCT.G6T.Presentation.Forms
             _firmwareProgrammingService = firmwareProgrammingService;
             _flashComPortService = flashComPortService;
             _roiSettingsService = roiSettingsService;
+            _thresholdProvider = thresholdProvider;
             _rfpFlashService = rfpFlashService; // 🆕 RFP Flash Automation
 
-            _cameraPreview = new CameraPreviewControl(_cameraPreviewService, _roiSettingsService);
-            _cameraPreview.Dock = DockStyle.Fill;
-            pnlCamera.Controls.Add(_cameraPreview);
+            // Initialize camera controls
+            InitializeCameraControls();
 
             KeyPreview = true;
             KeyDown += Mainform_KeyDown;
@@ -114,6 +124,21 @@ namespace FCT.G6T.Presentation.Forms
             _comPortRefreshTimer.Interval = 500;
             _comPortRefreshTimer.Tick += ComPortRefreshTimer_Tick;
             Shown += Mainform_Shown;
+        }
+
+        private void InitializeCameraControls()
+        {
+            // Create single camera preview control (for Smoke, Heat, Button)
+            _cameraPreview = new CameraPreviewControl(_cameraPreviewService, _roiSettingsService);
+            _cameraPreview.Dock = DockStyle.Fill;
+            _cameraPreview.Visible = true;
+            pnlCamera.Controls.Add(_cameraPreview);
+
+            // Create dual camera preview control (for Bell)
+            _bellCameraPreview = new BellCameraPreviewControl(_bellDualCameraService, _roiSettingsService, _thresholdProvider);
+            _bellCameraPreview.Dock = DockStyle.Fill;
+            _bellCameraPreview.Visible = false;
+            pnlCamera.Controls.Add(_bellCameraPreview);
         }
 
         private ISmokeDeviceTestService ActiveDeviceTestService =>
@@ -165,6 +190,8 @@ namespace FCT.G6T.Presentation.Forms
                     return;
                 }
 
+                SyncCurrentDeviceTypeFromSelection();
+
                 if (!_currentDeviceType.Equals("smoke", StringComparison.OrdinalIgnoreCase) &&
                     !_currentDeviceType.Equals("heat", StringComparison.OrdinalIgnoreCase) &&
                     !_currentDeviceType.Equals("bell", StringComparison.OrdinalIgnoreCase) &&
@@ -204,7 +231,17 @@ namespace FCT.G6T.Presentation.Forms
                 _testCts = new CancellationTokenSource();
                 var ct = _testCts.Token;
                 txtSerial.Clear();
-                _cameraPreview.SetRoi1Detected(false);
+                if (isBellDevice)
+                {
+                    _bellCameraPreview?.SetRoi1Detected(false);
+                    _bellCameraPreview?.SetRoi2Detected(false);
+                    _bellCameraPreview?.SetRoi3Detected(false);
+                }
+                else
+                {
+                    _cameraPreview.SetRoi1Detected(false);
+                }
+
                 foreach (var testName in GetCurrentDeviceTestNames())
                 {
                     SetTestRunning(testName);
@@ -214,7 +251,7 @@ namespace FCT.G6T.Presentation.Forms
                 _powerAckPassed = false;
 
                 AppendLog($"=== START TEST: {_currentDeviceType.ToUpperInvariant()} ===");
-                if (radioButton7.Checked && comboBox1.SelectedItem is string selectedQrComPort)
+                if (!isBellDevice && radioButton7.Checked && comboBox1.SelectedItem is string selectedQrComPort)
                 {
                     var qrPassed = await ScanQrToSerialAsync(selectedQrComPort, ct).ConfigureAwait(true);
                     if (!qrPassed)
@@ -234,23 +271,20 @@ namespace FCT.G6T.Presentation.Forms
                 }
 
                 // ========================================
-                // 🆕 RFP FLASH AUTOMATION (Button, Smoke, Heat)
+                // RFP FLASH AUTOMATION (Smoke, Heat only). Button uses the normal start sequence.
                 // ========================================
-                if (_currentDeviceType is "button" or "smoke" or "heat")
+                if (EnableSmokeHeatRfpFlashAutomation && (_currentDeviceType is "smoke" or "heat"))
                 {
                     AppendLog($"[RFP-FLASH] Bắt đầu nạp code RFP cho {_currentDeviceType}...");
 
                     var roi1 = ToRoiRegion(_cameraPreview.GetRoi1SourceRect());
-                    var buttonRois = _currentDeviceType.Equals("button", StringComparison.OrdinalIgnoreCase)
-                        ? _cameraPreview.GetButtonRoiSourceRects().Select(ToRoiRegion).ToList()
-                        : null;
                     var progress = new Progress<string>(HandleProgressLog);
 
                     var flashResult = await _rfpFlashService.FlashAndVerifyAsync(
                         _currentDeviceType,
                         g6tComPort,
                         roi1,
-                        buttonRois,
+                        buttonRois: null,
                         progress,
                         ct).ConfigureAwait(true);
 
@@ -283,34 +317,16 @@ namespace FCT.G6T.Presentation.Forms
 
                     // ========================================
                     // Run post-flash tests:
-                    //   Button  → RunButtonAndLoraTestsAsync  (ActivateTheButton 0x07 + Lora)
-                    //   Smoke/Heat → RunAfterFlashAsync       (TestButton 0x02 + UART + Calib + Lora + ReadValue)
+                    //   Smoke/Heat -> RunAfterFlashAsync (TestButton 0x02 + UART + Calib + Lora + ReadValue)
                     // ========================================
-                    var roi1ForButton = ToRoiRegion(_cameraPreview.GetRoi1SourceRect());
-                    var buttonRoisForButton = _cameraPreview.GetButtonRoiSourceRects().Select(ToRoiRegion).ToList();
                     var progressForButton = new Progress<string>(HandleProgressLog);
 
-                    IReadOnlyList<TestStepResult> buttonLoraResults;
-                    if (_currentDeviceType.Equals("button", StringComparison.OrdinalIgnoreCase))
-                    {
-                        buttonLoraResults = await _buttonDeviceTestService.RunButtonAndLoraTestsAsync(
-                            g6tComPort,
-                            detectorComPort,
-                            roi1ForButton,
-                            buttonRoisForButton,
-                            progressForButton,
-                            ct).ConfigureAwait(true);
-                    }
-                    else
-                    {
-                        // smoke / heat: skip ActivateTheButton, run TestButton(0x02) → UART → Calib → Lora → ReadValue
-                        buttonLoraResults = await ActiveDeviceTestService.RunAfterFlashAsync(
-                            g6tComPort,
-                            detectorComPort,
-                            _currentDeviceType,
-                            progressForButton,
-                            ct).ConfigureAwait(true);
-                    }
+                    var buttonLoraResults = await ActiveDeviceTestService.RunAfterFlashAsync(
+                        g6tComPort,
+                        detectorComPort,
+                        _currentDeviceType,
+                        progressForButton,
+                        ct).ConfigureAwait(true);
 
                     var rfpAllStepResults = rfpFlashResults.Concat(buttonLoraResults).ToList();
                     var rfpFinalStepResults = rfpAllStepResults
@@ -362,13 +378,53 @@ namespace FCT.G6T.Presentation.Forms
                 // ========================================
                 // EXISTING TEST FLOW (for devices without flash automation)
                 // ========================================
-                var roi1ForTest = ToRoiRegion(_cameraPreview.GetRoi1SourceRect());
-                var buttonRoisForTest = _currentDeviceType.Equals("button", StringComparison.OrdinalIgnoreCase) ||
-                    _currentDeviceType.Equals("bell", StringComparison.OrdinalIgnoreCase)
-                    ? _cameraPreview.GetButtonRoiSourceRects().Select(ToRoiRegion).ToList()
-                    : null;
+                RoiRegion roi1ForTest;
+                IReadOnlyList<RoiRegion>? buttonRoisForTest = null;
+
+                if (_currentDeviceType.Equals("bell", StringComparison.OrdinalIgnoreCase))
+                {
+                    // Bell device: Get ROIs from Bell dual camera control
+                    roi1ForTest = ToRoiRegion(_bellCameraPreview!.GetRoi1SourceRect());
+                    buttonRoisForTest = new[]
+                    {
+                        ToRoiRegion(_bellCameraPreview.GetRoi1SourceRect()),  // ROI1 (Red) - Camera 2
+                        ToRoiRegion(_bellCameraPreview.GetRoi2SourceRect()),  // ROI2 (Blue+Red) - Camera 1
+                        ToRoiRegion(_bellCameraPreview.GetRoi3SourceRect())   // ROI3 (Green+Orange) - Camera 1
+                    };
+                }
+                else if (_currentDeviceType.Equals("button", StringComparison.OrdinalIgnoreCase))
+                {
+                    // Button device: Get ROIs from single camera control
+                    roi1ForTest = ToRoiRegion(_cameraPreview!.GetRoi1SourceRect());
+                    buttonRoisForTest = _cameraPreview.GetButtonRoiSourceRects().Select(ToRoiRegion).ToList();
+                }
+                else
+                {
+                    // Smoke/Heat device: Get single ROI from single camera control
+                    roi1ForTest = ToRoiRegion(_cameraPreview!.GetRoi1SourceRect());
+                }
+
                 var progressForTest = new Progress<string>(HandleProgressLog);
-                var stepResults = await ActiveDeviceTestService.RunStartSequenceAsync(g6tComPort, detectorComPort, roi1ForTest, _currentDeviceType, buttonRoisForTest, progressForTest, ct).ConfigureAwait(true);
+                var stepResults = isBellDevice
+                    ? await _bellDeviceTestService.RunStartSequenceWithQrAsync(
+                        g6tComPort,
+                        detectorComPort,
+                        roi1ForTest,
+                        _currentDeviceType,
+                        buttonRoisForTest,
+                        CurrentQrScanMode,
+                        comboBox1.SelectedItem as string,
+                        progressForTest,
+                        ct).ConfigureAwait(true)
+                    : await ActiveDeviceTestService.RunStartSequenceAsync(
+                        g6tComPort,
+                        detectorComPort,
+                        roi1ForTest,
+                        _currentDeviceType,
+                        buttonRoisForTest,
+                        progressForTest,
+                        ct,
+                        txtSerial.Text).ConfigureAwait(true);
 
                 var finalStepResults = stepResults
                     .GroupBy(step => step.StepName, StringComparer.OrdinalIgnoreCase)
@@ -388,27 +444,55 @@ namespace FCT.G6T.Presentation.Forms
                 AppendLog(allPassed ? "=== TEST FLOW HOAN TAT ===" : "=== TEST FLOW DUNG DO FAIL ===");
                 SetTestFlowStatus(allPassed ? TestFlowStatus.Pass : TestFlowStatus.Fail);
                 IReadOnlyList<TestStepResult> restoreStepResults = Array.Empty<TestStepResult>();
-                // After UI shows final result, explicitly call Reset sequence to ensure TX occurs after result
-                try
+                if (isBellDevice)
                 {
-                    await Task.Delay(200).ConfigureAwait(true); // give UI moment to render
-                    restoreStepResults = await ActiveDeviceTestService.SendResetAsync(g6tComPort, new Progress<string>(AppendLog), ct).ConfigureAwait(true);
+                    AppendLog("[INFO] Bell: gui lenh tat cac nut ButtonBell sau khi ket thuc test.");
+                    try
+                    {
+                        await Task.Delay(200).ConfigureAwait(true);
+                        restoreStepResults = await _bellDeviceTestService.SendBellCleanupAsync(new Progress<string>(AppendLog), ct).ConfigureAwait(true);
+                    }
+                    catch (TimeoutException ex)
+                    {
+                        AppendLog($"[ERROR] Gui Bell cleanup that bai: {ex.Message}");
+                    }
+                    catch (InvalidOperationException ex)
+                    {
+                        AppendLog($"[ERROR] Gui Bell cleanup that bai: {ex.Message}");
+                    }
+                    catch (InvalidDataException ex)
+                    {
+                        AppendLog($"[ERROR] Gui Bell cleanup that bai: {ex.Message}");
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        AppendLog("[INFO] Bell cleanup bi huy.");
+                    }
                 }
-                catch (TimeoutException ex)
+                else
                 {
-                    AppendLog($"[ERROR] Gui reset that bai: {ex.Message}");
-                }
-                catch (InvalidOperationException ex)
-                {
-                    AppendLog($"[ERROR] Gui reset that bai: {ex.Message}");
-                }
-                catch (InvalidDataException ex)
-                {
-                    AppendLog($"[ERROR] Gui reset that bai: {ex.Message}");
-                }
-                catch (OperationCanceledException)
-                {
-                    AppendLog("[INFO] Test bi huy.");
+                    // After UI shows final result, explicitly call Reset sequence to ensure TX occurs after result.
+                    try
+                    {
+                        await Task.Delay(200).ConfigureAwait(true); // give UI moment to render
+                        restoreStepResults = await ActiveDeviceTestService.SendResetAsync(g6tComPort, new Progress<string>(AppendLog), ct).ConfigureAwait(true);
+                    }
+                    catch (TimeoutException ex)
+                    {
+                        AppendLog($"[ERROR] Gui reset that bai: {ex.Message}");
+                    }
+                    catch (InvalidOperationException ex)
+                    {
+                        AppendLog($"[ERROR] Gui reset that bai: {ex.Message}");
+                    }
+                    catch (InvalidDataException ex)
+                    {
+                        AppendLog($"[ERROR] Gui reset that bai: {ex.Message}");
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        AppendLog("[INFO] Test bi huy.");
+                    }
                 }
 
                 await WriteDeviceLogFileAsync(finalStepResults, restoreStepResults, allPassed, ct).ConfigureAwait(true);
@@ -448,6 +532,15 @@ namespace FCT.G6T.Presentation.Forms
             groupBox1.Enabled = enabled;
         }
 
+        private void SyncCurrentDeviceTypeFromSelection()
+        {
+            _currentDeviceType =
+                radioButton3.Checked ? "heat" :
+                radioButton4.Checked ? "bell" :
+                radioButton5.Checked ? "button" :
+                "smoke";
+        }
+
         private void SetTestFlowStatus(TestFlowStatus status)
         {
             _testFlowStatus = status;
@@ -456,11 +549,24 @@ namespace FCT.G6T.Presentation.Forms
 
         private void StartCameraPreview()
         {
-            if (_cameraPreviewService.IsRunning) return;
+            if (_currentDeviceType.Equals("bell", StringComparison.OrdinalIgnoreCase))
+            {
+                if (_bellDualCameraService.IsCamera1Running && _bellDualCameraService.IsCamera2Running)
+                {
+                    return;
+                }
 
-            _cameraPreview.StartPreview();
-            //btnStart.Enabled = false;
-            //btnStop.Enabled = true;   // n?u c� btnStop
+                _bellCameraPreview?.StartPreview();
+            }
+            else
+            {
+                if (_cameraPreviewService.IsRunning)
+                {
+                    return;
+                }
+
+                _cameraPreview?.StartPreview();
+            }
         }
 
         // ================= STOP (n?u c� btnStop) =================
@@ -501,7 +607,7 @@ namespace FCT.G6T.Presentation.Forms
 
         private void radioButton1_CheckedChanged(object sender, EventArgs e) { }
 
-        private void radioButton2_CheckedChanged(object sender, EventArgs e)
+        private async void radioButton2_CheckedChanged(object sender, EventArgs e)
         {
             if (_isRunningTest)
             {
@@ -510,13 +616,14 @@ namespace FCT.G6T.Presentation.Forms
 
             if (radioButton2.Checked)
             {
+                await DisconnectBellDtIfLeavingBellAsync().ConfigureAwait(true);
                 _currentDeviceType = "smoke";
-                _cameraPreview.ApplyDeviceRoiLayout(_currentDeviceType);
+                SwitchToSingleCamera();
                 ShowTestCasesForDevice(_currentDeviceType);
             }
         }
 
-        private void radioButton3_CheckedChanged(object sender, EventArgs e)
+        private async void radioButton3_CheckedChanged(object sender, EventArgs e)
         {
             if (_isRunningTest)
             {
@@ -525,8 +632,9 @@ namespace FCT.G6T.Presentation.Forms
 
             if (radioButton3.Checked)
             {
+                await DisconnectBellDtIfLeavingBellAsync().ConfigureAwait(true);
                 _currentDeviceType = "heat";
-                _cameraPreview.ApplyDeviceRoiLayout(_currentDeviceType);
+                SwitchToSingleCamera();
                 ShowTestCasesForDevice(_currentDeviceType);
             }
         }
@@ -541,12 +649,88 @@ namespace FCT.G6T.Presentation.Forms
             if (radioButton4.Checked)
             {
                 _currentDeviceType = "bell";
-                _cameraPreview.ApplyDeviceRoiLayout(_currentDeviceType);
+                SwitchToBellCamera();
                 ShowTestCasesForDevice(_currentDeviceType);
             }
         }
 
-        private void radioButton5_CheckedChanged(object sender, EventArgs e)
+        private void SwitchToBellCamera()
+        {
+            // Stop and hide single camera preview
+            if (_cameraPreview is not null && _cameraPreview.Visible)
+            {
+                try
+                {
+                    _cameraPreview.StopPreview();
+                }
+                catch (Exception ex)
+                {
+                    AppendLog($"[WARNING] Failed to stop single camera: {ex.Message}");
+                }
+                _cameraPreview.Visible = false;
+            }
+
+            // Show and start Bell dual camera preview
+            if (_bellCameraPreview is not null)
+            {
+                _bellCameraPreview.Visible = true;
+                _bellCameraPreview.BringToFront();
+
+                if (!_bellDualCameraService.IsCamera1Running || !_bellDualCameraService.IsCamera2Running)
+                {
+                    try
+                    {
+                        _bellCameraPreview.StartPreview();
+                        AppendLog("[INFO] Bell dual camera started.");
+                    }
+                    catch (Exception ex)
+                    {
+                        AppendLog($"[ERROR] Failed to start Bell dual camera: {ex.Message}");
+                    }
+                }
+            }
+        }
+
+        private void SwitchToSingleCamera()
+        {
+            // Stop and hide Bell dual camera preview
+            if (_bellCameraPreview is not null && _bellCameraPreview.Visible)
+            {
+                try
+                {
+                    _bellCameraPreview.StopPreview();
+                }
+                catch (Exception ex)
+                {
+                    AppendLog($"[WARNING] Failed to stop Bell dual camera: {ex.Message}");
+                }
+                _bellCameraPreview.Visible = false;
+            }
+
+            // Show and start single camera preview
+            if (_cameraPreview is not null)
+            {
+                _cameraPreview.Visible = true;
+                _cameraPreview.BringToFront();
+
+                if (!_cameraPreviewService.IsRunning)
+                {
+                    try
+                    {
+                        _cameraPreview.StartPreview();
+                        AppendLog("[INFO] Single camera started.");
+                    }
+                    catch (Exception ex)
+                    {
+                        AppendLog($"[ERROR] Failed to start single camera: {ex.Message}");
+                    }
+                }
+
+                _cameraPreview.ApplyDeviceRoiLayout(_currentDeviceType);
+            }
+        }
+
+        private async void radioButton5_CheckedChanged(object sender, EventArgs e)
         {
             if (_isRunningTest)
             {
@@ -555,9 +739,29 @@ namespace FCT.G6T.Presentation.Forms
 
             if (radioButton5.Checked)
             {
+                await DisconnectBellDtIfLeavingBellAsync().ConfigureAwait(true);
                 _currentDeviceType = "button";
-                _cameraPreview.ApplyDeviceRoiLayout(_currentDeviceType);
+                SwitchToSingleCamera();
                 ShowTestCasesForDevice(_currentDeviceType);
+            }
+        }
+
+        private async Task DisconnectBellDtIfLeavingBellAsync()
+        {
+            if (!_currentDeviceType.Equals("bell", StringComparison.OrdinalIgnoreCase) ||
+                !_bellDeviceTestService.IsDetectorConnected)
+            {
+                return;
+            }
+
+            try
+            {
+                await _bellDeviceTestService.DisconnectDetectorAsync().ConfigureAwait(true);
+                AppendLog("[INFO] Bell DT COM da dong truoc khi chuyen sang thiet bi khac.");
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or HardwareException)
+            {
+                AppendLog($"[WARNING] Khong dong duoc Bell DT COM: {ex.Message}");
             }
         }
 
@@ -570,14 +774,25 @@ namespace FCT.G6T.Presentation.Forms
 
             var testCases = _testCaseProvider.GetTestCasesForDevice(deviceType);
             int index = 0;
+            const int maxRowsPerColumn = 5;
+            const int rowStartY = 25;
+            const int rowHeight = 28;
+            const int leftColumnX = 20;
+            const int rightColumnX = 310;
+            const int ledOffsetX = 170;
+            const int statusOffsetX = 200;
+
             foreach (var test in testCases)
             {
-                var y = 25 + index * 28;
+                var column = index / maxRowsPerColumn;
+                var row = index % maxRowsPerColumn;
+                var x = column == 0 ? leftColumnX : rightColumnX;
+                var y = rowStartY + row * rowHeight;
 
                 var nameLabel = new Label
                 {
                     Text = test.Name,
-                    Location = new Point(20, y),
+                    Location = new Point(x, y),
                     AutoSize = true,
                 };
 
@@ -585,7 +800,7 @@ namespace FCT.G6T.Presentation.Forms
                 {
                     BackColor = Color.Gray,
                     Size = new Size(15, 15),
-                    Location = new Point(250, y),
+                    Location = new Point(x + ledOffsetX, y),
                     Name = $"led_{index}",
                 };
 
@@ -593,7 +808,7 @@ namespace FCT.G6T.Presentation.Forms
                 {
                     Text = "PENDING",
                     ForeColor = Color.DimGray,
-                    Location = new Point(280, y - 2),
+                    Location = new Point(x + statusOffsetX, y - 2),
                     AutoSize = true,
                     Name = $"lblStatus_{index}",
                 };
@@ -609,7 +824,8 @@ namespace FCT.G6T.Presentation.Forms
             }
 
             // Resize grpTest to fit all test rows
-            var requiredHeight = 25 + testCases.Count * 28 + 15;
+            var visibleRows = Math.Min(maxRowsPerColumn, Math.Max(1, testCases.Count));
+            var requiredHeight = rowStartY + visibleRows * rowHeight + 15;
             grpTest.Size = new Size(grpTest.Width, Math.Max(154, requiredHeight));
         }
 
@@ -641,8 +857,12 @@ namespace FCT.G6T.Presentation.Forms
             _comPortRefreshTimer.Stop();
             _comPortRefreshTimer.Dispose();
 
+            // Stop and dispose camera previews
             _cameraPreview?.StopPreview();
+            _bellCameraPreview?.StopPreview();
+
             (_cameraPreviewService as IDisposable)?.Dispose();
+            (_bellDualCameraService as IDisposable)?.Dispose();
 
             base.OnFormClosing(e);
         }
@@ -660,6 +880,7 @@ namespace FCT.G6T.Presentation.Forms
         private void Mainform_Load(object sender, EventArgs e)
         {
             LoadComPorts();
+            SyncCurrentDeviceTypeFromSelection();
             ShowTestCasesForDevice(_currentDeviceType);
             UpdateSerialInputState();
             UpdateConnectButtonText();
@@ -856,21 +1077,55 @@ namespace FCT.G6T.Presentation.Forms
 
             if (message.Equals("[ROI1][RESET]", StringComparison.OrdinalIgnoreCase))
             {
-                _cameraPreview.SetRoi1Detected(false);
-                _cameraPreview.SetRoi2Detected(false);
-                _cameraPreview.SetRoi3Detected(false);
+                if (_currentDeviceType.Equals("bell", StringComparison.OrdinalIgnoreCase))
+                {
+                    _bellCameraPreview?.SetRoi1Detected(false);
+                    _bellCameraPreview?.SetRoi2Detected(false);
+                    _bellCameraPreview?.SetRoi3Detected(false);
+                }
+                else
+                {
+                    _cameraPreview.SetRoi1Detected(false);
+                    _cameraPreview.SetRoi2Detected(false);
+                    _cameraPreview.SetRoi3Detected(false);
+                }
                 return;
             }
 
             if (message.Equals("[ROI1][PASS]", StringComparison.OrdinalIgnoreCase))
             {
-                _cameraPreview.SetRoi1Detected(true);
-                if (UsesMultiRoiLayout(_currentDeviceType))
+                if (_currentDeviceType.Equals("bell", StringComparison.OrdinalIgnoreCase))
                 {
-                    _cameraPreview.SetRoi2Detected(true);
-                    _cameraPreview.SetRoi3Detected(true);
+                    _bellCameraPreview?.SetRoi1Detected(true);
+                }
+                else
+                {
+                    _cameraPreview.SetRoi1Detected(true);
                 }
 
+                if (UsesMultiRoiLayout(_currentDeviceType))
+                {
+                    if (!_currentDeviceType.Equals("bell", StringComparison.OrdinalIgnoreCase))
+                    {
+                        _cameraPreview.SetRoi2Detected(true);
+                        _cameraPreview.SetRoi3Detected(true);
+                    }
+                }
+
+                return;
+            }
+
+            if (_currentDeviceType.Equals("bell", StringComparison.OrdinalIgnoreCase) &&
+                message.Equals("[ROI2][PASS]", StringComparison.OrdinalIgnoreCase))
+            {
+                _bellCameraPreview?.SetRoi2Detected(true);
+                return;
+            }
+
+            if (_currentDeviceType.Equals("bell", StringComparison.OrdinalIgnoreCase) &&
+                message.Equals("[ROI3][PASS]", StringComparison.OrdinalIgnoreCase))
+            {
+                _bellCameraPreview?.SetRoi3Detected(true);
                 return;
             }
 
@@ -1008,21 +1263,46 @@ namespace FCT.G6T.Presentation.Forms
             // ========================================
             // Bell device test step indicators
             // ========================================
+            UpdateQrSerialFromProgress(message);
             UpdateBellTestStepIndicator(message, "Device ID");
             UpdateBellTestStepIndicator(message, "Chip ID");
             UpdateBellTestStepIndicator(message, "Firmware Version");
             UpdateBellTestStepIndicator(message, "Server Config");
             UpdateBellTestStepIndicator(message, "Time Valid");
             UpdateBellTestStepIndicator(message, "Buzzer Self Test");
+            UpdateBellTestStepIndicator(message, "LED Test");
             UpdateBellTestStepIndicator(message, "Buzzer Test");
             UpdateBellTestStepIndicator(message, "Relay Self Test");
             UpdateBellTestStepIndicator(message, "Button Idle");
             UpdateBellTestStepIndicator(message, "Power Source");
             UpdateBellTestStepIndicator(message, "NTC Test");
+            UpdateBellTestStepIndicator(message, "WiFi Link Test");
+            UpdateBellButtonStepIndicator(message, "Button Test 1", "Button 1");
+            UpdateBellButtonStepIndicator(message, "Button Test 2", "Button 2");
+            UpdateBellButtonStepIndicator(message, "Button Test 3", "Button 3");
+            UpdateBellTestStepIndicator(message, "Relay1 Test");
+            UpdateBellTestStepIndicator(message, "Relay2 Test");
+            UpdateBellTestStepIndicator(message, "WDI Test");
             UpdateBellTestStepIndicator(message, "Relay ON");
             UpdateBellTestStepIndicator(message, "Relay OFF");
 
             AppendLog(message);
+        }
+
+        private void UpdateQrSerialFromProgress(string message)
+        {
+            const string bellQrPrefix = "[ACK][PASS] QR Scan - QR=";
+            var qrIndex = message.IndexOf(bellQrPrefix, StringComparison.OrdinalIgnoreCase);
+            if (qrIndex < 0)
+            {
+                return;
+            }
+
+            var qrValue = message[(qrIndex + bellQrPrefix.Length)..].Trim();
+            if (!string.IsNullOrWhiteSpace(qrValue))
+            {
+                txtSerial.Text = qrValue;
+            }
         }
 
         private void UpdateBellTestStepIndicator(string message, string stepName)
@@ -1038,6 +1318,27 @@ namespace FCT.G6T.Presentation.Forms
             else if (message.Contains($"[SENDING] {stepName}", StringComparison.OrdinalIgnoreCase))
             {
                 SetTestRunning(stepName);
+            }
+            else if (message.Contains("[STEP", StringComparison.OrdinalIgnoreCase) &&
+                     message.Contains(stepName, StringComparison.OrdinalIgnoreCase))
+            {
+                SetTestRunning(stepName);
+            }
+        }
+
+        private void UpdateBellButtonStepIndicator(string message, string logStepName, string uiStepName)
+        {
+            if (message.Contains($"[ACK][PASS] {logStepName} -", StringComparison.OrdinalIgnoreCase))
+            {
+                SetTestPassed(uiStepName);
+            }
+            else if (message.Contains($"[ACK][FAIL] {logStepName} -", StringComparison.OrdinalIgnoreCase))
+            {
+                SetTestFailed(uiStepName);
+            }
+            else if (message.Contains($"[STEP] {logStepName}:", StringComparison.OrdinalIgnoreCase))
+            {
+                SetTestRunning(uiStepName);
             }
         }
 
@@ -1782,6 +2083,11 @@ namespace FCT.G6T.Presentation.Forms
         }
 
         private void label1_Click_1(object sender, EventArgs e)
+        {
+
+        }
+
+        private void pnlCamera_Paint_1(object sender, PaintEventArgs e)
         {
 
         }

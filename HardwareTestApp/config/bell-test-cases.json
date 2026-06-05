@@ -6,9 +6,9 @@
     "steps": [
       {
         "order": 1,
-        "description": "G6T Power On + Camera ROI detect (ROI3=Green+Orange, ROI2=Blue+Red)",
-        "command": "G6T_POWER_ON",
-        "expectedLed": "ROI3=Green+Orange, ROI2=Blue+Red",
+        "description": "RS485 led_self_test 0x10 + Camera ROI detect",
+        "command": "RS485_RUN_SINGLE_TEST 0x10",
+        "expectedLed": "ROI1=Red, ROI2=Blue+Red, ROI3=Green+Orange",
         "timeout": 5000,
         "maxRetry": 0
       }
@@ -17,15 +17,15 @@
   },
   {
     "id": "TC_BELL_02",
-    "name": "Button Test",
+    "name": "Buzzer Test",
     "deviceType": "BELL",
     "steps": [
       {
         "order": 1,
-        "description": "G6T TestButton 0x02 (Test nut nhan thuong), cho ACK 15s",
-        "command": "G6T_TEST_BUTTON 0x02",
+        "description": "G6T TestButton 0x02 + RS485 buzzer_self_test 0x11",
+        "command": "G6T_TEST_BUTTON 0x02; RS485_RUN_SINGLE_TEST 0x11",
         "expectedLed": "",
-        "timeout": 15000,
+        "timeout": 3000,
         "maxRetry": 1
       }
     ],
@@ -33,18 +33,136 @@
   },
   {
     "id": "TC_BELL_03",
-    "name": "Device Test",
+    "name": "NTC Test",
     "deviceType": "BELL",
     "steps": [
       {
         "order": 1,
-        "description": "UART Device Test - Read LoRa RSSI value",
-        "command": "UART_READ_LORA",
+        "description": "Read NTC temperature through RS485 GET_TEMPERATURE 0x8D",
+        "command": "RS485_GET_TEMPERATURE 0x8D",
         "expectedLed": "",
         "timeout": 3000,
         "maxRetry": 0
       }
     ],
     "teardown": []
+  },
+  {
+    "id": "TC_BELL_04",
+    "name": "WiFi Link Test",
+    "deviceType": "BELL",
+    "steps": [
+      {
+        "order": 1,
+        "description": "RS485 wifi_link 0x20 checks connection, IP, RSSI and AP info",
+        "command": "RS485_RUN_SINGLE_TEST 0x20",
+        "expectedLed": "",
+        "timeout": 3000,
+        "maxRetry": 0
+      }
+    ],
+    "teardown": []
+  },
+  {
+    "id": "TC_BELL_05",
+    "name": "Button 1",
+    "deviceType": "BELL",
+    "steps": [
+      {
+        "order": 1,
+        "description": "G6T ButtonBell1 + RS485 button_idle 0x13",
+        "command": "G6T_BUTTON_BELL1; RS485_RUN_SINGLE_TEST 0x13",
+        "expectedLed": "",
+        "timeout": 3000,
+        "maxRetry": 1
+      }
+    ],
+    "teardown": []
+  },
+  {
+    "id": "TC_BELL_06",
+    "name": "Button 2",
+    "deviceType": "BELL",
+    "steps": [
+      {
+        "order": 1,
+        "description": "G6T ButtonBell2 + RS485 button_idle 0x13",
+        "command": "G6T_BUTTON_BELL2; RS485_RUN_SINGLE_TEST 0x13",
+        "expectedLed": "",
+        "timeout": 3000,
+        "maxRetry": 1
+      }
+    ],
+    "teardown": []
+  },
+  {
+    "id": "TC_BELL_07",
+    "name": "Button 3",
+    "deviceType": "BELL",
+    "steps": [
+      {
+        "order": 1,
+        "description": "G6T ButtonBell3 + RS485 button_idle 0x13",
+        "command": "G6T_BUTTON_BELL3; RS485_RUN_SINGLE_TEST 0x13",
+        "expectedLed": "",
+        "timeout": 3000,
+        "maxRetry": 1
+      }
+    ],
+    "teardown": []
+  },
+  {
+    "id": "TC_BELL_08",
+    "name": "Relay1 Test",
+    "deviceType": "BELL",
+    "steps": [
+      {
+        "order": 1,
+        "description": "RS485 relay_on 0x16, then G6T Read Input1 Status must be active",
+        "command": "RS485_RUN_SINGLE_TEST 0x16; G6T_READ_INPUT1_STATUS",
+        "expectedLed": "",
+        "timeout": 3000,
+        "maxRetry": 0
+      }
+    ],
+    "teardown": []
+  },
+  {
+    "id": "TC_BELL_09",
+    "name": "Relay2 Test",
+    "deviceType": "BELL",
+    "steps": [
+      {
+        "order": 1,
+        "description": "RS485 relay_on 0x16, then G6T Read Input2 Status must be active",
+        "command": "RS485_RUN_SINGLE_TEST 0x16; G6T_READ_INPUT2_STATUS",
+        "expectedLed": "",
+        "timeout": 3000,
+        "maxRetry": 0
+      }
+    ],
+    "teardown": []
+  },
+  {
+    "id": "TC_BELL_10",
+    "name": "WDI Test",
+    "deviceType": "BELL",
+    "steps": [
+      {
+        "order": 1,
+        "description": "CloseWdi ON (0x04 01), delay 1s, ReadSensorSignal (0x0A) → response CommandId=0x02, Status=0x06=PASS | 0x15/timeout=Retry (max 2 attempts)",
+        "command": "G6T_CLOSE_WDI_ON; DELAY_1S; G6T_READ_SENSOR_SIGNAL; WAIT_RESPONSE_5S",
+        "expectedLed": "",
+        "timeout": 10000,
+        "maxRetry": 2
+      }
+    ],
+    "teardown": [
+      {
+        "order": 1,
+        "description": "CloseWdi OFF (0x04 00) to enable watchdog",
+        "command": "G6T_CLOSE_WDI_OFF"
+      }
+    ]
   }
 ]

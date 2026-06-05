@@ -4,6 +4,9 @@
     <_LastSelectedProfileId>D:\New folder\FCT-G6T-Open\V3\FCT-G6T-open-V3\HardwareTestApp\Properties\PublishProfiles\FolderProfile6.pubxml</_LastSelectedProfileId>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Update="src\Presentation\Controls\BellCameraPreviewControl.cs">
+      <SubType>UserControl</SubType>
+    </Compile>
     <Compile Update="src\Presentation\Controls\CameraPreviewControl.cs">
       <SubType>UserControl</SubType>
     </Compile>

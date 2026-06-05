@@ -1,0 +1,50 @@
+{
+  "Camera1": {
+    "DeviceIndex": 0,
+    "UsbDeviceIndex": 1,
+    "Width": 1280,
+    "Height": 720,
+    "TargetFps": 30,
+    "UsbCamera": {
+      "Brightness": null,
+      "Contrast": null,
+      "Saturation": null,
+      "Hue": null,
+      "Sharpness": null,
+      "Gamma": null,
+      "WhiteBalance": null,
+      "Exposure": null,
+      "Gain": null,
+      "AutoExposure": 1,
+      "AutoWhiteBalance": 0
+    },
+    "EnableAutoReconnect": true,
+    "MaxReconnectAttempts": 3,
+    "ReconnectDelayMs": 2000,
+    "FallbackCameras": ["sdk", "1", "2", "0"]
+  },
+  "Camera2": {
+    "DeviceIndex": 1,
+    "UsbDeviceIndex": 2,
+    "Width": 1280,
+    "Height": 720,
+    "TargetFps": 30,
+    "UsbCamera": {
+      "Brightness": null,
+      "Contrast": null,
+      "Saturation": null,
+      "Hue": null,
+      "Sharpness": null,
+      "Gamma": null,
+      "WhiteBalance": null,
+      "Exposure": null,
+      "Gain": null,
+      "AutoExposure": 1,
+      "AutoWhiteBalance": 0
+    },
+    "EnableAutoReconnect": true,
+    "MaxReconnectAttempts": 3,
+    "ReconnectDelayMs": 2000,
+    "FallbackCameras": ["2", "3", "0"]
+  }
+}

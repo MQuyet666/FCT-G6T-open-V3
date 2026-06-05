@@ -1,0 +1,166 @@
+{
+  "Devices": {
+    "smoke": {
+      "Red": {
+        "RedMin": 150,
+        "GreenMax": 150,
+        "BlueMax": 150,
+        "RedToGreenMin": 1.2,
+        "RedToBlueMin": 1.2
+      },
+      "Green": {
+        "GreenMin": 170,
+        "RedMax": 160,
+        "BlueMax": 160,
+        "GreenToRedMin": 1.25,
+        "GreenToBlueMin": 1.25
+      },
+      "Blue": {
+        "BlueMin": 170,
+        "GreenMin": 150,
+        "RedMax": 120,
+        "BlueToRedMin": 1.8,
+        "GreenToRedMin": 1.5
+      },
+      "Yellow": {
+        "RedMin": 195,
+        "GreenMin": 175,
+        "BlueMax": 80,
+        "RedToGreenMax": 1.35,
+        "GreenToRedMax": 1.15,
+        "MinRedGreenToBlueRatio": 2.4
+      },
+      "Orange": {
+        "RedMin": 200,
+        "GreenMin": 100,
+        "GreenMax": 180,
+        "BlueMax": 100,
+        "RedToGreenMin": 1.3,
+        "RedToBlueMin": 2.0,
+        "GreenToBlueMin": 1.2
+      }
+    },
+    "heat": {
+      "Red": {
+        "RedMin": 150,
+        "GreenMax": 150,
+        "BlueMax": 150,
+        "RedToGreenMin": 1.2,
+        "RedToBlueMin": 1.2
+      },
+      "Green": {
+        "GreenMin": 170,
+        "RedMax": 160,
+        "BlueMax": 160,
+        "GreenToRedMin": 1.25,
+        "GreenToBlueMin": 1.25
+      },
+      "Blue": {
+        "BlueMin": 170,
+        "GreenMin": 150,
+        "RedMax": 120,
+        "BlueToRedMin": 1.8,
+        "GreenToRedMin": 1.5
+      },
+      "Yellow": {
+        "RedMin": 195,
+        "GreenMin": 175,
+        "BlueMax": 80,
+        "RedToGreenMax": 1.35,
+        "GreenToRedMax": 1.15,
+        "MinRedGreenToBlueRatio": 2.4
+      },
+      "Orange": {
+        "RedMin": 200,
+        "GreenMin": 100,
+        "GreenMax": 180,
+        "BlueMax": 100,
+        "RedToGreenMin": 1.3,
+        "RedToBlueMin": 2.0,
+        "GreenToBlueMin": 1.2
+      }
+    },
+    "button": {
+      "Red": {
+        "RedMin": 110,
+        "GreenMax": 210,
+        "BlueMax": 210,
+        "RedToGreenMin": 1.08,
+        "RedToBlueMin": 1.08
+      },
+      "Green": {
+        "GreenMin": 170,
+        "RedMax": 160,
+        "BlueMax": 160,
+        "GreenToRedMin": 1.25,
+        "GreenToBlueMin": 1.25
+      },
+      "Blue": {
+        "BlueMin": 170,
+        "GreenMin": 150,
+        "RedMax": 120,
+        "BlueToRedMin": 1.8,
+        "GreenToRedMin": 1.5
+      },
+      "Yellow": {
+        "RedMin": 150,
+        "GreenMin": 130,
+        "BlueMax": 200,
+        "RedToGreenMin": 0.85,
+        "RedToGreenMax": 2.0,
+        "GreenToRedMin": 0.5,
+        "GreenToRedMax": 1.35,
+        "MinRedGreenToBlueRatio": 1.5
+      },
+      "Orange": {
+        "RedMin": 200,
+        "GreenMin": 100,
+        "GreenMax": 180,
+        "BlueMax": 100,
+        "RedToGreenMin": 1.3,
+        "RedToBlueMin": 2.0,
+        "GreenToBlueMin": 1.2
+      }
+    },
+    "bell": {
+      "Red": {
+        "RedMin": 200,
+        "GreenMax": 105,
+        "BlueMax": 105,
+        "RedToGreenMin": 1.8,
+        "RedToBlueMin": 1.8
+      },
+      "Green": {
+        "GreenMin": 170,
+        "RedMax": 160,
+        "BlueMax": 160,
+        "GreenToRedMin": 1.25,
+        "GreenToBlueMin": 1.25
+      },
+      "Blue": {
+        "BlueMin": 170,
+        "GreenMin": 150,
+        "RedMax": 120,
+        "BlueToRedMin": 1.8,
+        "GreenToRedMin": 1.5
+      },
+      "Yellow": {
+        "RedMin": 195,
+        "GreenMin": 175,
+        "BlueMax": 80,
+        "RedToGreenMax": 1.35,
+        "GreenToRedMax": 1.15,
+        "MinRedGreenToBlueRatio": 2.4
+      },
+      "Orange": {
+        "RedMin": 200,
+        "GreenMin": 100,
+        "GreenMax": 180,
+        "BlueMax": 100,
+        "RedToGreenMin": 1.3,
+        "RedToBlueMin": 2.0,
+        "GreenToBlueMin": 1.2
+      }
+    }
+  }
+}

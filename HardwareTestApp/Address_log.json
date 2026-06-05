@@ -3,7 +3,7 @@
     "device_name": "smoke",
     "status": "FAIL",
     "file_name": "{yyyyMMddHH}.txt",
-    "file_path": "D:\\KTDT\\PCCC\\GS06\\{yyyyMMddHH}.txt"
+    "file_path": "D:\\KTDT\\PCCC\\GS06\\smoke\\{yyyyMMddHH}.txt"
   },
   {
     "device_name": "smoke",
@@ -15,7 +15,7 @@
     "device_name": "heat",
     "status": "FAIL",
     "file_name": "{yyyyMMddHH}.txt",
-    "file_path": "D:\\KTDT\\PCCC\\GS06\\{yyyyMMddHH}.txt"
+    "file_path": "D:\\KTDT\\PCCC\\GS06\\heat\\{yyyyMMddHH}.txt"
   },
   {
     "device_name": "heat",
@@ -27,7 +27,7 @@
     "device_name": "bell",
     "status": "FAIL",
     "file_name": "{yyyyMMddHH}.txt",
-    "file_path": "D:\\KTDT\\PCCC\\GS06\\{yyyyMMddHH}.txt"
+    "file_path": "D:\\KTDT\\PCCC\\GS06\\bell\\{yyyyMMddHH}.txt"
   },
   {
     "device_name": "bell",
@@ -39,12 +39,12 @@
     "device_name": "button",
     "status": "FAIL",
     "file_name": "{yyyyMMddHH}.txt",
-    "file_path": "D:\\KTDT\\PCCC\\GS06\\{yyyyMMddHH}.txt"
+    "file_path": "D:\\KTDT\\PCCC\\GS06\\button\\{yyyyMMddHH}.txt"
   },
   {
     "device_name": "button",
     "status": "PASS",
     "file_name": "{yyyyMMddHH}.txt",
-    "file_path": "D:\\KTDT\\PCCC\\GS06\\button\\{yyyyMMddHH}.txt"
+    "file_path": "D:\\KTDT\\PCCC\\GS06\\{yyyyMMddHH}.txt"
   }
 ]

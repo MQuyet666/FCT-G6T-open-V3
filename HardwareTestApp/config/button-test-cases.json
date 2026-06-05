@@ -42,15 +42,15 @@
   },
   {
     "id": "TC_BUTTON_02",
-    "name": "Button Test",
+    "name": "Lora Test",
     "deviceType": "BUTTON",
     "steps": [
       {
         "order": 1,
-        "description": "Send activate_the_button, wait 2 seconds, and detect ROI3 red LED blinking 3 times within 5 seconds",
-        "command": "ACTIVATE_THE_BUTTON",
-        "expectedLed": "ROI3=RED_BLINK_3",
-        "timeout": 15000,
+        "description": "Read LoRa value",
+        "command": "READ_LORA",
+        "expectedLed": "",
+        "timeout": 3000,
         "maxRetry": 1
       }
     ],
@@ -83,15 +83,15 @@
   },
   {
     "id": "TC_BUTTON_03",
-    "name": "Lora Test",
+    "name": "Button Test",
     "deviceType": "BUTTON",
     "steps": [
       {
         "order": 1,
-        "description": "Read LoRa value",
-        "command": "READ_LORA",
-        "expectedLed": "",
-        "timeout": 3000,
+        "description": "Send activate_the_button, wait 2 seconds, and detect ROI3 red LED blinking 3 times within 5 seconds",
+        "command": "ACTIVATE_THE_BUTTON",
+        "expectedLed": "ROI3=RED_BLINK_3",
+        "timeout": 15000,
         "maxRetry": 1
       }
     ],

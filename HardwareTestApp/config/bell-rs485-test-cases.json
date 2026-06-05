@@ -1,0 +1,241 @@
+[
+  {
+    "id": "TC_BELL_RS485_01",
+    "name": "Device ID Test",
+    "testId": "0x01",
+    "deviceType": "BELL_RS485",
+    "category": "SELF",
+    "description": "Kiểm tra gateway serial đã có dữ liệu",
+    "expectedResult": "PASS",
+    "isCritical": true,
+    "requiresNetwork": false,
+    "timeout": 3000,
+    "maxRetry": 0
+  },
+  {
+    "id": "TC_BELL_RS485_02",
+    "name": "Chip ID Test",
+    "testId": "0x02",
+    "deviceType": "BELL_RS485",
+    "category": "SELF",
+    "description": "Kiểm tra silicon/base MAC hợp lệ",
+    "expectedResult": "PASS",
+    "isCritical": true,
+    "requiresNetwork": false,
+    "timeout": 3000,
+    "maxRetry": 0
+  },
+  {
+    "id": "TC_BELL_RS485_03",
+    "name": "Firmware Version Test",
+    "testId": "0x03",
+    "deviceType": "BELL_RS485",
+    "category": "SELF",
+    "description": "Kiểm tra đọc được version đang chạy",
+    "expectedResult": "PASS",
+    "isCritical": true,
+    "requiresNetwork": false,
+    "timeout": 3000,
+    "maxRetry": 0
+  },
+  {
+    "id": "TC_BELL_RS485_04",
+    "name": "Server Config Test",
+    "testId": "0x04",
+    "deviceType": "BELL_RS485",
+    "category": "SELF",
+    "description": "Kiểm tra broker URI đã có cấu hình",
+    "expectedResult": "PASS",
+    "isCritical": true,
+    "requiresNetwork": false,
+    "timeout": 3000,
+    "maxRetry": 0
+  },
+  {
+    "id": "TC_BELL_RS485_05",
+    "name": "Time Valid Test",
+    "testId": "0x05",
+    "deviceType": "BELL_RS485",
+    "category": "SELF",
+    "description": "Kiểm tra system time hợp lệ",
+    "expectedResult": "PASS",
+    "isCritical": false,
+    "requiresNetwork": false,
+    "timeout": 3000,
+    "maxRetry": 0
+  },
+  {
+    "id": "TC_BELL_RS485_10",
+    "name": "LED Self Test",
+    "testId": "0x10",
+    "deviceType": "BELL_RS485",
+    "category": "SELF",
+    "description": "Chạy sequence LED và restore trạng thái",
+    "expectedResult": "PASS",
+    "isCritical": true,
+    "requiresNetwork": false,
+    "timeout": 5000,
+    "maxRetry": 0,
+    "details": {
+      "ledSequence": "11111",
+      "restore": "1"
+    }
+  },
+  {
+    "id": "TC_BELL_RS485_11",
+    "name": "Buzzer Self Test",
+    "testId": "0x11",
+    "deviceType": "BELL_RS485",
+    "category": "SELF",
+    "description": "Kích buzzer, xác nhận active và stop được",
+    "expectedResult": "PASS",
+    "isCritical": true,
+    "requiresNetwork": false,
+    "timeout": 3000,
+    "maxRetry": 0
+  },
+  {
+    "id": "TC_BELL_RS485_12",
+    "name": "Relay Self Test",
+    "testId": "0x12",
+    "deviceType": "BELL_RS485",
+    "category": "SELF",
+    "description": "Toggle relay alarm/fault và restore",
+    "expectedResult": "PASS",
+    "isCritical": true,
+    "requiresNetwork": false,
+    "timeout": 3000,
+    "maxRetry": 0,
+    "details": {
+      "relaySequence": "1111",
+      "restore": "1"
+    }
+  },
+  {
+    "id": "TC_BELL_RS485_13",
+    "name": "Button Idle Test",
+    "testId": "0x13",
+    "deviceType": "BELL_RS485",
+    "category": "SELF",
+    "description": "Xác nhận các nút không bị kẹt/pressed",
+    "expectedResult": "PASS",
+    "isCritical": true,
+    "requiresNetwork": false,
+    "timeout": 3000,
+    "maxRetry": 0
+  },
+  {
+    "id": "TC_BELL_RS485_14",
+    "name": "Power Source Test",
+    "testId": "0x14",
+    "deviceType": "BELL_RS485",
+    "category": "SELF",
+    "description": "Kiểm tra gateway có nguồn chính và trạng thái sạc không fault",
+    "expectedResult": "PASS",
+    "isCritical": true,
+    "requiresNetwork": false,
+    "timeout": 3000,
+    "maxRetry": 0,
+    "details": {
+      "checkMainPower": true,
+      "checkChargeState": true,
+      "minBatteryVoltage": 3000
+    }
+  },
+  {
+    "id": "TC_BELL_RS485_15",
+    "name": "NTC Test",
+    "testId": "0x15",
+    "deviceType": "BELL_RS485",
+    "category": "SELF",
+    "description": "Kiểm tra NTC đọc được và đang ở dải bình thường",
+    "expectedResult": "PASS",
+    "isCritical": false,
+    "requiresNetwork": false,
+    "timeout": 3000,
+    "maxRetry": 0,
+    "details": {
+      "minTemp": -10,
+      "maxTemp": 70,
+      "normalRange": "15-45"
+    }
+  },
+  {
+    "id": "TC_BELL_RS485_16",
+    "name": "Relay On Test",
+    "testId": "0x16",
+    "deviceType": "BELL_RS485",
+    "category": "SELF",
+    "description": "Bật cùng lúc relay alarm và relay fault; kiểm tra cả hai hoạt động",
+    "expectedResult": "PASS",
+    "isCritical": false,
+    "requiresNetwork": false,
+    "timeout": 3000,
+    "maxRetry": 0,
+    "manualTestOnly": true
+  },
+  {
+    "id": "TC_BELL_RS485_17",
+    "name": "Relay Off Test",
+    "testId": "0x17",
+    "deviceType": "BELL_RS485",
+    "category": "SELF",
+    "description": "Tắt cùng lúc relay alarm và relay fault; kiểm tra cả hai đã tắt",
+    "expectedResult": "PASS",
+    "isCritical": false,
+    "requiresNetwork": false,
+    "timeout": 3000,
+    "maxRetry": 0,
+    "manualTestOnly": true
+  },
+  {
+    "id": "TC_BELL_RS485_20",
+    "name": "WiFi Link Test",
+    "testId": "0x20",
+    "deviceType": "BELL_RS485",
+    "category": "RUNTIME",
+    "description": "Kiểm tra WiFi runtime đang connected với RSSI đủ mạnh",
+    "expectedResult": "PASS",
+    "isCritical": true,
+    "requiresNetwork": true,
+    "timeout": 5000,
+    "maxRetry": 2,
+    "details": {
+      "minRssi": -75,
+      "checkSSID": true
+    }
+  },
+  {
+    "id": "TC_BELL_RS485_21",
+    "name": "MQTT Link Test",
+    "testId": "0x21",
+    "deviceType": "BELL_RS485",
+    "category": "RUNTIME",
+    "description": "Kiểm tra MQTT runtime đang connected",
+    "expectedResult": "PASS",
+    "isCritical": true,
+    "requiresNetwork": true,
+    "timeout": 5000,
+    "maxRetry": 2
+  },
+  {
+    "id": "TC_BELL_RS485_40",
+    "name": "LoRa RF Peer Test",
+    "testId": "0x40",
+    "deviceType": "BELL_RS485",
+    "category": "NETWORK",
+    "description": "Kiểm tra LoRa RF peer communication với gateway khác",
+    "expectedResult": "PASS",
+    "isCritical": true,
+    "requiresNetwork": true,
+    "timeout": 10000,
+    "maxRetry": 3,
+    "details": {
+      "minReqRssi": -95,
+      "minReqSnr": -5,
+      "minRspRssi": -95,
+      "minRspSnr": -5,
+      "targetChannel": "CH1"
+    }
+  }
+]

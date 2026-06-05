@@ -174,6 +174,7 @@ public class RfpFlashLedDetectionService : IRfpFlashLedDetectionService
         // It polls camera frames until both Red and Green are observed in ROI1, or until timeout.
         var result = await _ledDetectionService.DetectSmokeLedColorsAsync(
             roi1,
+            deviceType,
             timeout,
             TimeSpan.FromMilliseconds(pollInterval),
             progress,
