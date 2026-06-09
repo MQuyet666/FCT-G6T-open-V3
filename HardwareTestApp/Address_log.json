@@ -27,7 +27,7 @@
     "device_name": "bell",
     "status": "FAIL",
     "file_name": "{yyyyMMddHH}.txt",
-    "file_path": "D:\\KTDT\\PCCC\\GS06\\bell\\{yyyyMMddHH}.txt"
+    "file_path": "D:\\KTDT\\PCCC\\GS06\\{yyyyMMddHH}.txt"
   },
   {
     "device_name": "bell",

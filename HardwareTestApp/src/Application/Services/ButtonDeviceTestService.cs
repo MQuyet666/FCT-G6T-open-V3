@@ -111,7 +111,9 @@ public class ButtonDeviceTestService : IButtonDeviceTestService
 
         var results = new List<TestStepResult>();
 
-        progress?.Report("[STEP] Cấp nguồn: gửi frame tới G6T, chờ ACK 3s");
+        try
+        {
+            progress?.Report("[STEP] Cấp nguồn: gửi frame tới G6T, chờ ACK 3s");
         progress?.Report("[STEP] LED ROI Detect: chờ detect đủ màu đỏ + xanh + vàng và trạng thái blink");
         progress?.Report("[ROI1][RESET]");
 
@@ -372,7 +374,16 @@ public class ButtonDeviceTestService : IButtonDeviceTestService
             }
         }
 
-        return results;
+            return results;
+        }
+        finally
+        {
+            // ========================================
+            // CLEANUP CUOI CUNG: PowerOff, SetCalibPin OFF, UART OFF (no-ack)
+            // ALWAYS executes regardless of PASS/FAIL
+            // ========================================
+            await SendFinalCleanupNoAckAsync(progress, ct).ConfigureAwait(false);
+        }
     }
 
     private async Task<TestStepResult> ExecuteDetectorReadStepAsync(
@@ -498,11 +509,10 @@ public class ButtonDeviceTestService : IButtonDeviceTestService
         }
     }
 
-    public async Task<IReadOnlyList<TestStepResult>> SendResetAsync(string g6tComPort, IProgress<string>? progress = null, CancellationToken ct = default)
+    public Task<IReadOnlyList<TestStepResult>> SendResetAsync(string g6tComPort, IProgress<string>? progress = null, CancellationToken ct = default)
     {
-        var results = new List<TestStepResult>();
-        await SendResetSequenceAsync(results, progress, ct).ConfigureAwait(false);
-        return results;
+        // Teardown removed - no reset actions performed
+        return Task.FromResult<IReadOnlyList<TestStepResult>>(new List<TestStepResult>());
     }
 
     /// <summary>
@@ -543,152 +553,134 @@ public class ButtonDeviceTestService : IButtonDeviceTestService
 
         var results = new List<TestStepResult>();
 
-        // ========================================
-        // Button Test
-        // ========================================
-        progress?.Report("[STEP] Button Test: gui activate_the_button toi G6T, delay 2s, roi detect ROI3 do blink 3 lan trong 5s");
-        TestStepResult? buttonTestResult = null;
-        const int maxAttempts = 2;
-        for (var attempt = 1; attempt <= maxAttempts; attempt++)
+        try
         {
-            if (attempt > 1)
+            // ========================================
+            // Button Test
+            // ========================================
+            progress?.Report("[STEP] Button Test: gui activate_the_button toi G6T, delay 2s, roi detect ROI3 do blink 3 lan trong 5s");
+            TestStepResult? buttonTestResult = null;
+            const int maxAttempts = 2;
+            for (var attempt = 1; attempt <= maxAttempts; attempt++)
             {
-                progress?.Report($"[INFO] Button Test - retry attempt {attempt}");
-            }
-
-            var activateResult = await ExecuteCommandStepAsync(
-                stepName: "Activate Button ACK",
-                timeout: _ackTimeout,
-                commandFunc: token => _testOrchestrator.ActivateTheButtonAsync(_ackTimeout, token),
-                expectedCommandId: G6TCommandId.ActivateTheButton,
-                progress: progress,
-                ct: ct).ConfigureAwait(false);
-
-            TestStepResult roi3Result;
-            if (activateResult.IsPassed)
-            {
-                progress?.Report("[STEP] Button Test: delay 2s truoc khi detect ROI3");
-                await Task.Delay(TimeSpan.FromSeconds(2), ct).ConfigureAwait(false);
-
-                roi3Result = await _ledDetectionService.DetectButtonRoi3RedAsync(
-                    roi1,
-                    buttonRois,
-                    TimeSpan.FromSeconds(5),
-                    _ledDetectPollDelay,
-                    progress,
-                    ct).ConfigureAwait(false);
-            }
-            else
-            {
-                roi3Result = new TestStepResult
+                if (attempt > 1)
                 {
-                    StepName = "Button ROI3 Red Detect",
-                    IsPassed = false,
-                    Message = "[ACK][FAIL] Button ROI3 Red Detect - skipped because activate ACK failed",
-                };
-            }
-
-            var passed = activateResult.IsPassed && roi3Result.IsPassed;
-            var buttonTestMessage =
-                $"{activateResult.Message}{Environment.NewLine}" +
-                $"{roi3Result.Message}{Environment.NewLine}" +
-                $"[ACK][{(passed ? "PASS" : "FAIL")}] Button Test - Activate ACK={(activateResult.IsPassed ? "PASS" : "FAIL")}, ROI3 Red={(roi3Result.IsPassed ? "PASS" : "FAIL")}";
-
-            buttonTestResult = new TestStepResult
-            {
-                StepName = "Button Test",
-                IsPassed = passed,
-                Message = buttonTestMessage,
-            };
-            progress?.Report(buttonTestMessage);
-
-            results.Add(buttonTestResult);
-
-            if (buttonTestResult.IsPassed)
-            {
-                break;
-            }
-
-            if (attempt < maxAttempts)
-            {
-                try
-                {
-                    await Task.Delay(150, ct).ConfigureAwait(false);
+                    progress?.Report($"[INFO] Button Test - retry attempt {attempt}");
                 }
-                catch (OperationCanceledException)
+
+                var activateResult = await ExecuteCommandStepAsync(
+                    stepName: "Activate Button ACK",
+                    timeout: _ackTimeout,
+                    commandFunc: token => _testOrchestrator.ActivateTheButtonAsync(_ackTimeout, token),
+                    expectedCommandId: G6TCommandId.ActivateTheButton,
+                    progress: progress,
+                    ct: ct).ConfigureAwait(false);
+
+                TestStepResult roi3Result;
+                if (activateResult.IsPassed)
+                {
+                    progress?.Report("[STEP] Button Test: delay 2s truoc khi detect ROI3");
+                    await Task.Delay(TimeSpan.FromSeconds(2), ct).ConfigureAwait(false);
+
+                    roi3Result = await _ledDetectionService.DetectButtonRoi3RedAsync(
+                        roi1,
+                        buttonRois,
+                        TimeSpan.FromSeconds(5),
+                        _ledDetectPollDelay,
+                        progress,
+                        ct).ConfigureAwait(false);
+                }
+                else
+                {
+                    roi3Result = new TestStepResult
+                    {
+                        StepName = "Button ROI3 Red Detect",
+                        IsPassed = false,
+                        Message = "[ACK][FAIL] Button ROI3 Red Detect - skipped because activate ACK failed",
+                    };
+                }
+
+                var passed = activateResult.IsPassed && roi3Result.IsPassed;
+                var buttonTestMessage =
+                    $"{activateResult.Message}{Environment.NewLine}" +
+                    $"{roi3Result.Message}{Environment.NewLine}" +
+                    $"[ACK][{(passed ? "PASS" : "FAIL")}] Button Test - Activate ACK={(activateResult.IsPassed ? "PASS" : "FAIL")}, ROI3 Red={(roi3Result.IsPassed ? "PASS" : "FAIL")}";
+
+                buttonTestResult = new TestStepResult
+                {
+                    StepName = "Button Test",
+                    IsPassed = passed,
+                    Message = buttonTestMessage,
+                };
+                progress?.Report(buttonTestMessage);
+
+                results.Add(buttonTestResult);
+
+                if (buttonTestResult.IsPassed)
                 {
                     break;
                 }
+
+                if (attempt < maxAttempts)
+                {
+                    try
+                    {
+                        await Task.Delay(150, ct).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        break;
+                    }
+                }
             }
-        }
 
-        if (buttonTestResult is null || !buttonTestResult.IsPassed)
-        {
-            progress?.Report("[STEP] Button Test FAIL.");
-            return results;
-        }
-
-        // ========================================
-        // Calib Set ON
-        // ========================================
-        progress?.Report("[STEP] Calib Set ON: gui frame toi G6T, cho ACK 3s");
-        var calibSetOnResult = await ExecuteCommandStepWithRetryAsync(
-            stepName: "Calib Set ON",
-            timeout: _ackTimeout,
-            commandFunc: token => _testOrchestrator.SetCalibPinAsync(true, token),
-            expectedCommandId: G6TCommandId.SetCalibPin,
-            results: results,
-            progress: progress,
-            ct: ct).ConfigureAwait(false);
-        if (!calibSetOnResult.IsPassed)
-        {
-            return results;
-        }
-
-        // ========================================
-        // UART On
-        // ========================================
-        progress?.Report("[STEP] UART On: gui frame toi G6T, cho ACK 3s");
-        var uartOnCommand = new G6TCommand { CommandId = G6TCommandId.RelayOutput, Data = new byte[] { 0x05, 0x01 } };
-        var uartOnResult = await ExecuteCommandStepWithRetryAsync(
-            stepName: "UART On",
-            timeout: _ackTimeout,
-            commandFunc: token => _g6tAdapter.SendCommandAsync(uartOnCommand, token),
-            expectedCommandId: G6TCommandId.RelayOutput,
-            results: results,
-            progress: progress,
-            ct: ct).ConfigureAwait(false);
-        if (!uartOnResult.IsPassed)
-        {
-            return results;
-        }
-
-        // ========================================
-        // Connect Detector
-        // ========================================
-        if (string.IsNullOrWhiteSpace(detectorComPort))
-        {
-            var message = "[ACK][FAIL] DT COM - Chua chon DT COM.";
-            progress?.Report(message);
-            results.Add(new TestStepResult
+            if (buttonTestResult is null || !buttonTestResult.IsPassed)
             {
-                StepName = "DT COM",
-                IsPassed = false,
-                Message = message,
-            });
-            return results;
-        }
-
-        if (!_detectorAdapter.IsConnected)
-        {
-            try
-            {
-                await _detectorAdapter.ConnectAsync(detectorComPort, _detectorBaudRate, ct).ConfigureAwait(false);
-                progress?.Report($"[STEP] Ket noi DT COM: {detectorComPort}");
+                progress?.Report("[STEP] Button Test FAIL.");
+                return results;
             }
-            catch (Exception ex) when (ex is InvalidOperationException or HardwareException or UnauthorizedAccessException or IOException)
+
+            // ========================================
+            // Calib Set ON
+            // ========================================
+            progress?.Report("[STEP] Calib Set ON: gui frame toi G6T, cho ACK 3s");
+            var calibSetOnResult = await ExecuteCommandStepWithRetryAsync(
+                stepName: "Calib Set ON",
+                timeout: _ackTimeout,
+                commandFunc: token => _testOrchestrator.SetCalibPinAsync(true, token),
+                expectedCommandId: G6TCommandId.SetCalibPin,
+                results: results,
+                progress: progress,
+                ct: ct).ConfigureAwait(false);
+            if (!calibSetOnResult.IsPassed)
             {
-                var message = $"[ACK][FAIL] DT COM - Khong mo duoc {detectorComPort}: {ex.Message}";
+                return results;
+            }
+
+            // ========================================
+            // UART On
+            // ========================================
+            progress?.Report("[STEP] UART On: gui frame toi G6T, cho ACK 3s");
+            var uartOnCommand = new G6TCommand { CommandId = G6TCommandId.RelayOutput, Data = new byte[] { 0x05, 0x01 } };
+            var uartOnResult = await ExecuteCommandStepWithRetryAsync(
+                stepName: "UART On",
+                timeout: _ackTimeout,
+                commandFunc: token => _g6tAdapter.SendCommandAsync(uartOnCommand, token),
+                expectedCommandId: G6TCommandId.RelayOutput,
+                results: results,
+                progress: progress,
+                ct: ct).ConfigureAwait(false);
+            if (!uartOnResult.IsPassed)
+            {
+                return results;
+            }
+
+            // ========================================
+            // Connect Detector
+            // ========================================
+            if (string.IsNullOrWhiteSpace(detectorComPort))
+            {
+                var message = "[ACK][FAIL] DT COM - Chua chon DT COM.";
                 progress?.Report(message);
                 results.Add(new TestStepResult
                 {
@@ -698,100 +690,138 @@ public class ButtonDeviceTestService : IButtonDeviceTestService
                 });
                 return results;
             }
+
+            if (!_detectorAdapter.IsConnected)
+            {
+                try
+                {
+                    await _detectorAdapter.ConnectAsync(detectorComPort, _detectorBaudRate, ct).ConfigureAwait(false);
+                    progress?.Report($"[STEP] Ket noi DT COM: {detectorComPort}");
+                }
+                catch (Exception ex) when (ex is InvalidOperationException or HardwareException or UnauthorizedAccessException or IOException)
+                {
+                    var message = $"[ACK][FAIL] DT COM - Khong mo duoc {detectorComPort}: {ex.Message}";
+                    progress?.Report(message);
+                    results.Add(new TestStepResult
+                    {
+                        StepName = "DT COM",
+                        IsPassed = false,
+                        Message = message,
+                    });
+                    return results;
+                }
+            }
+
+            // ========================================
+            // Lora Test
+            // ========================================
+            progress?.Report($"[STEP] Lora Test: gui frame toi DT COM, cho phan hoi {_detectorAckTimeout.TotalSeconds:0.#}s moi lan");
+            var loraResult = await ExecuteDetectorReadStepAsync(
+                stepName: "Lora Test",
+                timeout: _detectorAckTimeout,
+                readFunc: token => _detectorAdapter.ReadLoraAsync(token),
+                validateFunc: response => string.Equals(response.Payload, "1.0.H(\u0001)", StringComparison.Ordinal),
+                progress: progress,
+                ct: ct).ConfigureAwait(false);
+            results.Add(loraResult);
+
+            return results;
         }
-
-        // ========================================
-        // Lora Test
-        // ========================================
-        progress?.Report($"[STEP] Lora Test: gui frame toi DT COM, cho phan hoi {_detectorAckTimeout.TotalSeconds:0.#}s moi lan");
-        var loraResult = await ExecuteDetectorReadStepAsync(
-            stepName: "Lora Test",
-            timeout: _detectorAckTimeout,
-            readFunc: token => _detectorAdapter.ReadLoraAsync(token),
-            validateFunc: response => string.Equals(response.Payload, "1.0.H(\u0001)", StringComparison.Ordinal),
-            progress: progress,
-            ct: ct).ConfigureAwait(false);
-        results.Add(loraResult);
-
-        return results;
+        finally
+        {
+            // ========================================
+            // CLEANUP CUOI CUNG: PowerOff, SetCalibPin OFF, UART OFF (no-ack)
+            // ALWAYS executes regardless of PASS/FAIL
+            // ========================================
+            await SendFinalCleanupNoAckAsync(progress, ct).ConfigureAwait(false);
+        }
     }
 
     public Task PrepareOnConnectAsync(string g6tComPort, IProgress<string>? progress = null, CancellationToken ct = default)
     {
-        return SendResetSequenceNoAckAsync(progress, ct);
+        // Teardown removed - no reset actions performed
+        return Task.CompletedTask;
     }
 
-    private async Task SendResetSequenceNoAckAsync(IProgress<string>? progress, CancellationToken ct)
+    /// <summary>
+    /// Send final cleanup commands WITH ACK at the end of test sequence.
+    /// PowerOff -> SetCalibPin OFF -> UART OFF
+    /// </summary>
+    private async Task SendFinalCleanupNoAckAsync(IProgress<string>? progress, CancellationToken ct)
     {
-        var powerOffCommand = new G6TCommand
+        try
         {
-            CommandId = G6TCommandId.PowerControl,
-            Data = new byte[] { (byte)G6TPowerState.Off },
-        };
+            progress?.Report("[CLEANUP] FINAL: Gui cac lenh tat nguon, calib, uart (cho ACK)");
 
-        progress?.Report("[STEP] RESET: gửi lệnh Cấp nguồn OFF (no-ack)");
-        await _g6tAdapter.SendCommandNoAckAsync(powerOffCommand, ct).ConfigureAwait(false);
+            var cleanupTimeout = TimeSpan.FromSeconds(2);
 
-        var calibOffCommand = new G6TCommand
+            // PowerOff with ACK
+            progress?.Report($"[CLEANUP] Gui lenh PowerOff, cho ACK {cleanupTimeout.TotalSeconds}s");
+            try
+            {
+                using var cts = new CancellationTokenSource(cleanupTimeout);
+                var powerOffResult = await _testOrchestrator.PowerOffAsync(cts.Token).ConfigureAwait(false);
+                var powerStatus = powerOffResult.IsSuccess ? "PASS" : "FAIL";
+                progress?.Report($"[CLEANUP][{powerStatus}] PowerOff - Command={powerOffResult.CommandId}, Status={powerOffResult.Status}");
+            }
+            catch (OperationCanceledException)
+            {
+                progress?.Report($"[CLEANUP][FAIL] PowerOff - timeout {cleanupTimeout.TotalSeconds}s");
+            }
+            catch (Exception ex)
+            {
+                progress?.Report($"[CLEANUP][FAIL] PowerOff - {ex.Message}");
+            }
+
+            // SetCalibPin OFF with ACK
+            progress?.Report($"[CLEANUP] Gui lenh SetCalibPin OFF, cho ACK {cleanupTimeout.TotalSeconds}s");
+            try
+            {
+                using var cts = new CancellationTokenSource(cleanupTimeout);
+                var calibOffResult = await _testOrchestrator.SetCalibPinAsync(false, cts.Token).ConfigureAwait(false);
+                var calibStatus = calibOffResult.IsSuccess ? "PASS" : "FAIL";
+                progress?.Report($"[CLEANUP][{calibStatus}] SetCalibPin OFF - Command={calibOffResult.CommandId}, Status={calibOffResult.Status}");
+            }
+            catch (OperationCanceledException)
+            {
+                progress?.Report($"[CLEANUP][FAIL] SetCalibPin OFF - timeout {cleanupTimeout.TotalSeconds}s");
+            }
+            catch (Exception ex)
+            {
+                progress?.Report($"[CLEANUP][FAIL] SetCalibPin OFF - {ex.Message}");
+            }
+
+            // UART OFF with ACK
+            progress?.Report($"[CLEANUP] Gui lenh UART OFF, cho ACK {cleanupTimeout.TotalSeconds}s");
+            try
+            {
+                using var cts = new CancellationTokenSource(cleanupTimeout);
+                var uartOffCommand = new G6TCommand
+                {
+                    CommandId = G6TCommandId.RelayOutput,
+                    Data = new byte[] { 0x05, 0x00 },
+                };
+                var uartOffResult = await _g6tAdapter.SendCommandAsync(uartOffCommand, cts.Token).ConfigureAwait(false);
+                var uartStatus = uartOffResult.IsSuccess ? "PASS" : "FAIL";
+                progress?.Report($"[CLEANUP][{uartStatus}] UART OFF - Command={uartOffResult.CommandId}, Status={uartOffResult.Status}");
+            }
+            catch (OperationCanceledException)
+            {
+                progress?.Report($"[CLEANUP][FAIL] UART OFF - timeout {cleanupTimeout.TotalSeconds}s");
+            }
+            catch (Exception ex)
+            {
+                progress?.Report($"[CLEANUP][FAIL] UART OFF - {ex.Message}");
+            }
+
+            progress?.Report("[CLEANUP] Da hoan thanh cleanup.");
+        }
+        catch (Exception ex)
         {
-            CommandId = G6TCommandId.SetCalibPin,
-            Data = new[] { (byte)G6TCalibPinState.Unset },
-        };
-
-        progress?.Report("[STEP] RESET: gửi lệnh Set Calib Pin OFF (no-ack)");
-        await _g6tAdapter.SendCommandNoAckAsync(calibOffCommand, ct).ConfigureAwait(false);
-
-        var uartOffCommand = new G6TCommand
-        {
-            CommandId = G6TCommandId.RelayOutput,
-            Data = new byte[] { 0x05, 0x00 },
-        };
-
-        progress?.Report("[STEP] RESET: gửi lệnh UART OFF (no-ack)");
-        await _g6tAdapter.SendCommandNoAckAsync(uartOffCommand, ct).ConfigureAwait(false);
-    }
-
-    private async Task SendResetSequenceAsync(
-        List<TestStepResult> results,
-        IProgress<string>? progress,
-        CancellationToken ct)
-    {
-        var restoreAckTimeout = TimeSpan.FromSeconds(2);
-
-        progress?.Report("[STEP] RESET: gửi lệnh Cấp nguồn OFF, chờ ACK 2s");
-        await ExecuteCommandStepWithRetryAsync(
-            stepName: "Reset PowerOff",
-            timeout: restoreAckTimeout,
-            commandFunc: token => _testOrchestrator.PowerOffAsync(token),
-            expectedCommandId: G6TCommandId.PowerControl,
-            results: results,
-            progress: progress,
-            ct: ct).ConfigureAwait(false);
-
-        progress?.Report("[STEP] RESET: gửi lệnh Set Calib Pin OFF, chờ ACK 2s");
-        await ExecuteCommandStepWithRetryAsync(
-            stepName: "Reset SetCalibPinOff",
-            timeout: restoreAckTimeout,
-            commandFunc: token => _testOrchestrator.SetCalibPinAsync(false, token),
-            expectedCommandId: G6TCommandId.SetCalibPin,
-            results: results,
-            progress: progress,
-            ct: ct).ConfigureAwait(false);
-
-        progress?.Report("[STEP] RESET: gửi lệnh UART OFF, chờ ACK 2s");
-        var uartOffCommand = new G6TCommand
-        {
-            CommandId = G6TCommandId.RelayOutput,
-            Data = new byte[] { 0x05, 0x00 },
-        };
-        await ExecuteCommandStepWithRetryAsync(
-            stepName: "Reset UartOff",
-            timeout: restoreAckTimeout,
-            commandFunc: token => _g6tAdapter.SendCommandAsync(uartOffCommand, token),
-            expectedCommandId: G6TCommandId.RelayOutput,
-            results: results,
-            progress: progress,
-            ct: ct).ConfigureAwait(false);
+            progress?.Report($"[WARN] Loi khi gui lenh cleanup: {ex.Message}");
+            _logger.LogWarning(ex, "Failed to send final cleanup commands");
+            // Don't throw - this is cleanup, we want to return results anyway
+        }
     }
 
     private async Task<TestStepResult> ExecuteCommandStepAsync(

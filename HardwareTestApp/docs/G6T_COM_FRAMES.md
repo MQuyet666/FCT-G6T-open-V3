@@ -48,6 +48,7 @@ Full frame: 1F 2F 3F FF 00 01 01 EF
 | ButtonBell3 OFF | `08` | `03 00` | `1F 2F 3F FF 00 08 03 00 E4` |
 | Read Input1 Status | `09` | `02` | `1F 2F 3F FF 00 09 02 EF` |
 | Read Input2 Status | `09` | `03` | `1F 2F 3F FF 00 09 03 EE` |
+| ReadSensorSignal | `0A` | `00` | `1F 2F 3F FF 00 0A 00 E5` |
 
 ## ACK response format
 
@@ -78,3 +79,35 @@ logic:
 Input active example:   1F 2F 3F FF 01 09 01 E7
 Input deactive example: 1F 2F 3F FF 01 09 00 E6
 ```
+
+## ReadSensorSignal (0x0A) - Special Response
+
+**ReadSensorSignal** is a general-purpose command to read sensor signal status from G6T.
+
+**PC Send:**
+```text
+1F 2F 3F FF 00 0A 00 <BCC>
+```
+Calculated BCC: `2F ^ 3F ^ FF ^ 00 ^ 0A ^ 00 = E5`
+**Full frame:** `1F 2F 3F FF 00 0A 00 E5`
+
+**G6T Receive:**
+
+**⚠️ IMPORTANT:** The response uses **CommandId 0x02 (TestButton)**, NOT 0x0A:
+
+```text
+Success: 1F 2F 3F FF 01 02 06 EA  (Status=0x06: SUCCESS)
+Failed:  1F 2F 3F FF 01 02 15 FE  (Status=0x15: FAILED)
+```
+
+**Why CommandId changes from 0x0A to 0x02?**
+- G6T firmware internally treats ReadSensorSignal as a TestButton event
+- The response reuses TestButton's CommandId (0x02) for compatibility
+- Application must handle this special case by:
+  1. Send command with CommandId=0x0A
+  2. Wait for response with CommandId=0x02
+  3. Check Status byte: 0x06=PASS, 0x15=FAIL
+
+**BCC Calculation for Response:**
+- Success: `2F ^ 3F ^ FF ^ 01 ^ 02 ^ 06 = EA`
+- Failed: `2F ^ 3F ^ FF ^ 01 ^ 02 ^ 15 = FE`

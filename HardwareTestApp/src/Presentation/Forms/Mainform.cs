@@ -41,6 +41,7 @@ namespace FCT.G6T.Presentation.Forms
         private TestFlowStatus? _testFlowStatus;
         private CancellationTokenSource? _testCts;
         private readonly System.Windows.Forms.Timer _comPortRefreshTimer = new();
+        private bool _isButtonBell2On = false; // 🆕 Toggle state cho Button2
 
         private const int WmDeviceChange = 0x0219;
         private const int DbtDeviceArrival = 0x8000;
@@ -1847,6 +1848,117 @@ namespace FCT.G6T.Presentation.Forms
             catch (OperationCanceledException)
             {
                 AppendLog("[INFO] Connect bi huy.");
+            }
+        }
+
+        private async void button7_Click(object sender, EventArgs e)
+        {
+            // Toggle Button2 (ButtonBell2) ON/OFF for manual testing
+            try
+            {
+                if (_bellDeviceTestService == null || !_bellDeviceTestService.IsConnected)
+                {
+                    AppendLog("[ERROR] Vui long ket noi G6T COM (Bell device) truoc khi su dung Button2.");
+                    return;
+                }
+
+                // Sử dụng reflection để truy cập TestOrchestrator (internal)
+                var testOrchestratorField = _bellDeviceTestService.GetType()
+                    .GetField("_testOrchestrator", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+                
+                if (testOrchestratorField == null)
+                {
+                    AppendLog("[ERROR] Khong the truy cap TestOrchestrator.");
+                    return;
+                }
+
+                var testOrchestrator = testOrchestratorField.GetValue(_bellDeviceTestService);
+                if (testOrchestrator == null)
+                {
+                    AppendLog("[ERROR] TestOrchestrator null.");
+                    return;
+                }
+
+                var testOrchestratorType = testOrchestrator.GetType();
+
+                if (_isButtonBell2On)
+                {
+                    // Đang ON → Chuyển sang OFF
+                    AppendLog("[MANUAL] Gui ButtonBell2 OFF (0x08 02 00)...");
+                    
+                    var buttonBell2OffMethod = testOrchestratorType.GetMethod("ButtonBell2OffAsync");
+                    if (buttonBell2OffMethod == null)
+                    {
+                        AppendLog("[ERROR] Khong tim thay ButtonBell2OffAsync method.");
+                        return;
+                    }
+
+                    var task = buttonBell2OffMethod.Invoke(testOrchestrator, new object[] { CancellationToken.None });
+                    if (task == null)
+                    {
+                        AppendLog("[ERROR] ButtonBell2OffAsync tra ve null.");
+                        return;
+                    }
+
+                    await ((System.Threading.Tasks.Task)task).ConfigureAwait(true);
+                    var response = ((dynamic)task).Result;
+
+                    AppendLog($"[TX][G6T] {BitConverter.ToString(response.TxFrame).Replace("-", " ")}");
+                    AppendLog($"[RX][G6T] {BitConverter.ToString(response.RxFrame).Replace("-", " ")}");
+
+                    if (response.IsSuccess)
+                    {
+                        _isButtonBell2On = false;
+                        button7.Text = "Button2 OFF";
+                        button7.BackColor = SystemColors.Control;
+                        AppendLog("[ACK][PASS] ButtonBell2 OFF - G6T ACK OK");
+                    }
+                    else
+                    {
+                        AppendLog($"[ACK][FAIL] ButtonBell2 OFF - Status=0x{(byte)response.Status:X2}");
+                    }
+                }
+                else
+                {
+                    // Đang OFF → Chuyển sang ON
+                    AppendLog("[MANUAL] Gui ButtonBell2 ON (0x08 02 01)...");
+                    
+                    var buttonBell2AsyncMethod = testOrchestratorType.GetMethod("ButtonBell2Async");
+                    if (buttonBell2AsyncMethod == null)
+                    {
+                        AppendLog("[ERROR] Khong tim thay ButtonBell2Async method.");
+                        return;
+                    }
+
+                    var task = buttonBell2AsyncMethod.Invoke(testOrchestrator, new object[] { CancellationToken.None });
+                    if (task == null)
+                    {
+                        AppendLog("[ERROR] ButtonBell2Async tra ve null.");
+                        return;
+                    }
+
+                    await ((System.Threading.Tasks.Task)task).ConfigureAwait(true);
+                    var response = ((dynamic)task).Result;
+
+                    AppendLog($"[TX][G6T] {BitConverter.ToString(response.TxFrame).Replace("-", " ")}");
+                    AppendLog($"[RX][G6T] {BitConverter.ToString(response.RxFrame).Replace("-", " ")}");
+
+                    if (response.IsSuccess)
+                    {
+                        _isButtonBell2On = true;
+                        button7.Text = "Button2 ON";
+                        button7.BackColor = Color.LightGreen;
+                        AppendLog("[ACK][PASS] ButtonBell2 ON - G6T ACK OK");
+                    }
+                    else
+                    {
+                        AppendLog($"[ACK][FAIL] ButtonBell2 ON - Status=0x{(byte)response.Status:X2}");
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                AppendLog($"[ERROR] Button2 toggle that bai: {ex.Message}");
             }
         }
 

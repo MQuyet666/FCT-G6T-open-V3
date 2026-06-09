@@ -144,7 +144,9 @@ public class SmokeDeviceTestService : ISmokeDeviceTestService
 
         var results = new List<TestStepResult>();
 
-        // Step 1: Power ON and LED detect run together. LED Test requires both G6T ACK and PC LED detection.
+        try
+        {
+            // Step 1: Power ON and LED detect run together. LED Test requires both G6T ACK and PC LED detection.
         progress?.Report("[STEP] Cấp nguồn: gửi frame tới G6T, chờ ACK 3s");
         progress?.Report("[STEP] LED ROI Detect: chờ detect đủ màu đỏ + xanh");
         progress?.Report("[ROI1][RESET]");
@@ -341,7 +343,16 @@ public class SmokeDeviceTestService : ISmokeDeviceTestService
             progress?.Report("[STEP] Button Test FAIL.");
         }
 
-        return results;
+            return results;
+        }
+        finally
+        {
+            // ========================================
+            // CLEANUP CUOI CUNG: PowerOff, SetCalibPin OFF, UART OFF (no-ack)
+            // ALWAYS executes regardless of PASS/FAIL
+            // ========================================
+            await SendFinalCleanupNoAckAsync(progress, ct).ConfigureAwait(false);
+        }
     }
 
     private async Task<TestStepResult> RunButtonTestWithRetryAsync(
@@ -449,7 +460,9 @@ public class SmokeDeviceTestService : ISmokeDeviceTestService
 
         var results = new List<TestStepResult>();
 
-        // ── Button Test (TestButton 0x02) ──────────────────────────────────
+        try
+        {
+            // ── Button Test (TestButton 0x02) ──────────────────────────────────
         progress?.Report("[STEP] Button Test: gửi frame tới G6T, chờ ACK 15s");
         TestStepResult? buttonTestResult = null;
         const int maxAttempts = 2;
@@ -555,7 +568,17 @@ public class SmokeDeviceTestService : ISmokeDeviceTestService
             progress: progress,
             ct: ct).ConfigureAwait(false);
         results.Add(readValueResult);
-        return results;
+
+            return results;
+        }
+        finally
+        {
+            // ========================================
+            // CLEANUP CUOI CUNG: PowerOff, SetCalibPin OFF, UART OFF (no-ack)
+            // ALWAYS executes regardless of PASS/FAIL
+            // ========================================
+            await SendFinalCleanupNoAckAsync(progress, ct).ConfigureAwait(false);
+        }
     }
 
     private Task<DetectorResponse> ReadDetectorValueAsync(string deviceType, CancellationToken ct)
@@ -730,6 +753,87 @@ public class SmokeDeviceTestService : ISmokeDeviceTestService
             results: results,
             progress: progress,
             ct: ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Send final cleanup commands WITH ACK at the end of test sequence.
+    /// PowerOff -> SetCalibPin OFF -> UART OFF
+    /// </summary>
+    private async Task SendFinalCleanupNoAckAsync(IProgress<string>? progress, CancellationToken ct)
+    {
+        try
+        {
+            progress?.Report("[CLEANUP] FINAL: Gui cac lenh tat nguon, calib, uart (cho ACK)");
+
+            var cleanupTimeout = TimeSpan.FromSeconds(2);
+
+            // PowerOff with ACK
+            progress?.Report($"[CLEANUP] Gui lenh PowerOff, cho ACK {cleanupTimeout.TotalSeconds}s");
+            try
+            {
+                using var cts = new CancellationTokenSource(cleanupTimeout);
+                var powerOffResult = await _testOrchestrator.PowerOffAsync(cts.Token).ConfigureAwait(false);
+                var powerStatus = powerOffResult.IsSuccess ? "PASS" : "FAIL";
+                progress?.Report($"[CLEANUP][{powerStatus}] PowerOff - Command={powerOffResult.CommandId}, Status={powerOffResult.Status}");
+            }
+            catch (OperationCanceledException)
+            {
+                progress?.Report($"[CLEANUP][FAIL] PowerOff - timeout {cleanupTimeout.TotalSeconds}s");
+            }
+            catch (Exception ex)
+            {
+                progress?.Report($"[CLEANUP][FAIL] PowerOff - {ex.Message}");
+            }
+
+            // SetCalibPin OFF with ACK
+            progress?.Report($"[CLEANUP] Gui lenh SetCalibPin OFF, cho ACK {cleanupTimeout.TotalSeconds}s");
+            try
+            {
+                using var cts = new CancellationTokenSource(cleanupTimeout);
+                var calibOffResult = await _testOrchestrator.SetCalibPinAsync(false, cts.Token).ConfigureAwait(false);
+                var calibStatus = calibOffResult.IsSuccess ? "PASS" : "FAIL";
+                progress?.Report($"[CLEANUP][{calibStatus}] SetCalibPin OFF - Command={calibOffResult.CommandId}, Status={calibOffResult.Status}");
+            }
+            catch (OperationCanceledException)
+            {
+                progress?.Report($"[CLEANUP][FAIL] SetCalibPin OFF - timeout {cleanupTimeout.TotalSeconds}s");
+            }
+            catch (Exception ex)
+            {
+                progress?.Report($"[CLEANUP][FAIL] SetCalibPin OFF - {ex.Message}");
+            }
+
+            // UART OFF with ACK
+            progress?.Report($"[CLEANUP] Gui lenh UART OFF, cho ACK {cleanupTimeout.TotalSeconds}s");
+            try
+            {
+                using var cts = new CancellationTokenSource(cleanupTimeout);
+                var uartOffCommand = new G6TCommand
+                {
+                    CommandId = G6TCommandId.RelayOutput,
+                    Data = new byte[] { 0x05, 0x00 },
+                };
+                var uartOffResult = await _g6tAdapter.SendCommandAsync(uartOffCommand, cts.Token).ConfigureAwait(false);
+                var uartStatus = uartOffResult.IsSuccess ? "PASS" : "FAIL";
+                progress?.Report($"[CLEANUP][{uartStatus}] UART OFF - Command={uartOffResult.CommandId}, Status={uartOffResult.Status}");
+            }
+            catch (OperationCanceledException)
+            {
+                progress?.Report($"[CLEANUP][FAIL] UART OFF - timeout {cleanupTimeout.TotalSeconds}s");
+            }
+            catch (Exception ex)
+            {
+                progress?.Report($"[CLEANUP][FAIL] UART OFF - {ex.Message}");
+            }
+
+            progress?.Report("[CLEANUP] Da hoan thanh cleanup.");
+        }
+        catch (Exception ex)
+        {
+            progress?.Report($"[WARN] Loi khi gui lenh cleanup: {ex.Message}");
+            _logger.LogWarning(ex, "Failed to send final cleanup commands");
+            // Don't throw - this is cleanup, we want to return results anyway
+        }
     }
 
     private async Task<TestStepResult> ExecuteCommandStepAsync(

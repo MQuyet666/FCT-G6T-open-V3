@@ -221,6 +221,43 @@ public class BellDeviceTestService : IBellDeviceTestService
         }
 
         progress?.Report("[CLEANUP] Bell: hoan tat gui lenh tat nut.");
+
+        // Delay 500ms trước khi gửi Close WDI OFF
+        await Task.Delay(500, ct).ConfigureAwait(false);
+
+        // Turn off Close WDI
+        try
+        {
+            progress?.Report("[CLEANUP] Gui G6T: Close WDI OFF (0x04 00)");
+            var responseWdi = await _testOrchestrator.SetWdiAsync(false, ct).ConfigureAwait(false);
+            progress?.Report($"[TX][G6T] {BitConverter.ToString(responseWdi.TxFrame).Replace("-", " ")}");
+            progress?.Report($"[RX][G6T] {BitConverter.ToString(responseWdi.RxFrame).Replace("-", " ")}");
+            
+            var messageWdi = responseWdi.IsSuccess
+                ? "[ACK][PASS] Close WDI OFF - G6T ACK OK"
+                : $"[ACK][FAIL] Close WDI OFF - G6T Status=0x{(byte)responseWdi.Status:X2}";
+            progress?.Report(messageWdi);
+            
+            results.Add(new TestStepResult
+            {
+                StepName = "Close WDI OFF",
+                IsPassed = responseWdi.IsSuccess,
+                Message = messageWdi,
+            });
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or TimeoutException or InvalidDataException)
+        {
+            var message = $"[ACK][FAIL] Close WDI OFF - {ex.Message}";
+            progress?.Report(message);
+            results.Add(new TestStepResult
+            {
+                StepName = "Close WDI OFF",
+                IsPassed = false,
+                Message = message,
+            });
+        }
+
+        progress?.Report("[CLEANUP] Bell: hoan tat cleanup.");
         return results;
     }
 
@@ -806,8 +843,8 @@ public class BellDeviceTestService : IBellDeviceTestService
             progress?.Report("[INFO] LED Test PASS: delay 1s truoc khi chay Buzzer Test.");
             await Task.Delay(1000, ct).ConfigureAwait(false);
 
-            progress?.Report("[STEP 2.4] Buzzer Test - G6T TestButton (0x02) + RS485 buzzer_self_test (0x11)");
-            var buzzerResult = await RunBuzzerTestWithRetryAsync(progress, ct).ConfigureAwait(false);
+            progress?.Report("[STEP 2.4] Buzzer Test - RS485 buzzer_self_test (0x11) + ReadSensorSignal (0x0A)");
+            var buzzerResult = await RunNewBuzzerTestAsync(progress, ct).ConfigureAwait(false);
             results.Add(buzzerResult);
 
             if (!buzzerResult.IsPassed)
@@ -913,6 +950,28 @@ public class BellDeviceTestService : IBellDeviceTestService
             return results;
         }
 
+        // ========================================
+        // CLEANUP CUOI CUNG: Close WDI OFF
+        // ========================================
+        progress?.Report("");
+        progress?.Report("[CLEANUP] FINAL: Gui CloseWdi OFF (0x04 00) de tat WDI.");
+        try
+        {
+            var closeWdiOffResult = await SendCloseWdiOffAsync("Final Cleanup", progress, ct).ConfigureAwait(false);
+            if (closeWdiOffResult.IsPassed)
+            {
+                progress?.Report("[CLEANUP] CloseWdi OFF thanh cong - WDI da tat.");
+            }
+            else
+            {
+                progress?.Report($"[WARN] CloseWdi OFF khong PASS nhung van tiep tuc: {closeWdiOffResult.Message}");
+            }
+        }
+        catch (Exception ex)
+        {
+            progress?.Report($"[WARN] CloseWdi OFF loi: {ex.Message}");
+        }
+
         // Ket thuc
         progress?.Report("");
         progress?.Report("========================================");
@@ -928,28 +987,205 @@ public class BellDeviceTestService : IBellDeviceTestService
         return results;
     }
 
-    private async Task<TestStepResult> RunBuzzerTestWithRetryAsync(IProgress<string>? progress, CancellationToken ct)
+    private async Task<TestStepResult> RunNewBuzzerTestAsync(IProgress<string>? progress, CancellationToken ct)
     {
-        const int maxAttempts = 3;
-        var ackTimeout = TimeSpan.FromSeconds(5);
+        const int maxRetries = 3;
         TestStepResult? lastResult = null;
 
-        for (var attempt = 1; attempt <= maxAttempts; attempt++)
+        for (int attempt = 1; attempt <= maxRetries; attempt++)
         {
-            if (attempt > 1)
+            try
             {
-                progress?.Report($"[INFO] Buzzer Test - retry attempt {attempt}/{maxAttempts}");
-            }
+                if (attempt > 1)
+                {
+                    progress?.Report($"[INFO] Buzzer Test - Retry attempt {attempt}/{maxRetries}");
+                }
 
-            lastResult = await RunBuzzerTestAttemptAsync(attempt, ackTimeout, progress, ct).ConfigureAwait(false);
-            if (lastResult.IsPassed)
-            {
-                return lastResult;
-            }
+                progress?.Report($"[STEP] Buzzer Test (Attempt {attempt}/{maxRetries}) - Buoc 1+2: Song song gui RS485 buzzer_self_test (0x11) + ReadSensorSignal (0x0A)");
+                
+                // ===========================================
+                // Bước 1: Gửi ReadSensorSignal (0x0A) trước
+                // ===========================================
+                var readSensorTask = _testOrchestrator.ReadSensorSignalAsync(ct);
+                
+                // Delay 150ms để ReadSensorSignal được gửi trước
+                await Task.Delay(150, ct).ConfigureAwait(false);
+                
+                // ===========================================
+                // Bước 2: Gửi RS485 buzzer_self_test (không đợi response)
+                // ===========================================
+                try
+                {
+                    progress?.Report("[INFO] Buzzer Test: gui RS485 buzzer_self_test (0x11) toi DT COM (no-ack).");
+                    await _rs485Service!.SendBuzzerSelfTestNoAckAsync(progress, ct).ConfigureAwait(false);
+                    progress?.Report("[INFO] Buzzer Test: RS485 buzzer_self_test da gui thanh cong.");
+                }
+                catch (Exception ex)
+                {
+                    var message = $"[ACK][FAIL] Buzzer Test Attempt {attempt} - RS485 buzzer_self_test loi: {ex.Message}";
+                    progress?.Report(message);
+                    
+                    if (attempt < maxRetries)
+                    {
+                        progress?.Report($"[INFO] Retry lai toan bo quy trinh...");
+                        await Task.Delay(2000, ct).ConfigureAwait(false);
+                        continue;
+                    }
+                    
+                    return new TestStepResult
+                    {
+                        StepName = "Buzzer Test",
+                        IsPassed = false,
+                        Message = $"[ACK][FAIL] Buzzer Test - RS485 buzzer_self_test loi sau {maxRetries} lan thu.",
+                    };
+                }
 
-            if (attempt < maxAttempts)
+                // ===========================================
+                // Đợi ReadSensorSignal response (timeout 5s)
+                // ===========================================
+                G6TResponse readSensorResponse;
+                try
+                {
+                    progress?.Report("[INFO] Buzzer Test: cho ReadSensorSignal (0x0A) response tu G6T (timeout 5s)...");
+                    readSensorResponse = await readSensorTask.ConfigureAwait(false);
+                    progress?.Report($"[TX][G6T] ReadSensorSignal: {BitConverter.ToString(readSensorResponse.TxFrame).Replace("-", " ")}");
+                    progress?.Report($"[RX][G6T] ReadSensorSignal: {BitConverter.ToString(readSensorResponse.RxFrame).Replace("-", " ")}");
+                    progress?.Report($"[INFO] Buzzer Test: ReadSensorSignal response - CommandId=0x{(byte)readSensorResponse.CommandId:X2}, Status=0x{(byte)readSensorResponse.Status:X2}");
+                }
+                catch (TimeoutException ex)
+                {
+                    var message = $"[ACK][FAIL] Buzzer Test Attempt {attempt} - ReadSensorSignal timeout 5s: {ex.Message}";
+                    progress?.Report(message);
+                    
+                    if (attempt < maxRetries)
+                    {
+                        progress?.Report($"[INFO] Retry lai toan bo quy trinh...");
+                        await Task.Delay(2000, ct).ConfigureAwait(false);
+                        continue;
+                    }
+                    
+                    return new TestStepResult
+                    {
+                        StepName = "Buzzer Test",
+                        IsPassed = false,
+                        Message = $"[ACK][FAIL] Buzzer Test - ReadSensorSignal timeout sau {maxRetries} lan thu.",
+                    };
+                }
+                catch (Exception ex)
+                {
+                    var message = $"[ACK][FAIL] Buzzer Test Attempt {attempt} - ReadSensorSignal loi: {ex.Message}";
+                    progress?.Report(message);
+                    
+                    if (attempt < maxRetries)
+                    {
+                        progress?.Report($"[INFO] Retry lai toan bo quy trinh...");
+                        await Task.Delay(2000, ct).ConfigureAwait(false);
+                        continue;
+                    }
+                    
+                    return new TestStepResult
+                    {
+                        StepName = "Buzzer Test",
+                        IsPassed = false,
+                        Message = $"[ACK][FAIL] Buzzer Test - ReadSensorSignal exception sau {maxRetries} lan thu.",
+                    };
+                }
+
+                // ===========================================
+                // Kiểm tra ReadSensorSignal response
+                // ===========================================
+                // CommandId phải là 0x02 (TestButton), Status: 0x06=SUCCESS, 0x15=FAIL
+                if (readSensorResponse.CommandId != G6TCommandId.TestButton)
+                {
+                    var message = $"[ACK][FAIL] Buzzer Test Attempt {attempt} - ReadSensorSignal response CommandId khong hop le: 0x{(byte)readSensorResponse.CommandId:X2}, expected 0x02";
+                    progress?.Report(message);
+                    
+                    if (attempt < maxRetries)
+                    {
+                        progress?.Report($"[INFO] Retry lai toan bo quy trinh...");
+                        await Task.Delay(2000, ct).ConfigureAwait(false);
+                        continue;
+                    }
+                    
+                    return new TestStepResult
+                    {
+                        StepName = "Buzzer Test",
+                        IsPassed = false,
+                        Message = $"[ACK][FAIL] Buzzer Test - ReadSensorSignal CommandId khong hop le sau {maxRetries} lan thu.",
+                    };
+                }
+
+                bool testPassed = (byte)readSensorResponse.Status == 0x06;
+                
+                if (testPassed)
+                {
+                    var message = $"[ACK][PASS] Buzzer Test - ReadSensorSignal Status=0x06 (SUCCESS) - Buzzer hoat dong tot!";
+                    progress?.Report(message);
+                    
+                    return new TestStepResult
+                    {
+                        StepName = "Buzzer Test",
+                        IsPassed = true,
+                        Message = message,
+                    };
+                }
+                else if ((byte)readSensorResponse.Status == 0x15)
+                {
+                    var message = $"[ACK][FAIL] Buzzer Test Attempt {attempt} - ReadSensorSignal Status=0x15 (FAILED) - Buzzer khong keu hoac G6T khong nhan duoc tin hieu.";
+                    progress?.Report(message);
+                    
+                    if (attempt < maxRetries)
+                    {
+                        progress?.Report($"[INFO] Retry lai toan bo quy trinh...");
+                        await Task.Delay(2000, ct).ConfigureAwait(false);
+                        continue;
+                    }
+                    
+                    return new TestStepResult
+                    {
+                        StepName = "Buzzer Test",
+                        IsPassed = false,
+                        Message = $"[ACK][FAIL] Buzzer Test - ReadSensorSignal tra ve Status=0x15 (FAILED) sau {maxRetries} lan thu.",
+                    };
+                }
+                else
+                {
+                    var message = $"[ACK][FAIL] Buzzer Test Attempt {attempt} - ReadSensorSignal Status khong hop le: 0x{(byte)readSensorResponse.Status:X2}";
+                    progress?.Report(message);
+                    
+                    if (attempt < maxRetries)
+                    {
+                        progress?.Report($"[INFO] Retry lai toan bo quy trinh...");
+                        await Task.Delay(2000, ct).ConfigureAwait(false);
+                        continue;
+                    }
+                    
+                    return new TestStepResult
+                    {
+                        StepName = "Buzzer Test",
+                        IsPassed = false,
+                        Message = $"[ACK][FAIL] Buzzer Test - ReadSensorSignal Status khong hop le sau {maxRetries} lan thu.",
+                    };
+                }
+            }
+            catch (Exception ex) when (ex is OperationCanceledException or TimeoutException or InvalidDataException or InvalidOperationException or HardwareException)
             {
-                progress?.Report("[INFO] Buzzer Test - G6T chua PASS (timeout hoac 0x15), lap lai toan bo chu trinh G6T -> delay 3s -> RS485.");
+                var message = $"[ACK][FAIL] Buzzer Test Attempt {attempt} - Exception: {ex.Message}";
+                progress?.Report(message);
+                
+                if (attempt < maxRetries)
+                {
+                    progress?.Report($"[INFO] Retry lai toan bo quy trinh...");
+                    await Task.Delay(2000, ct).ConfigureAwait(false);
+                    continue;
+                }
+                
+                lastResult = new TestStepResult
+                {
+                    StepName = "Buzzer Test",
+                    IsPassed = false,
+                    Message = message,
+                };
             }
         }
 
@@ -957,7 +1193,7 @@ public class BellDeviceTestService : IBellDeviceTestService
         {
             StepName = "Buzzer Test",
             IsPassed = false,
-            Message = "[ACK][FAIL] Buzzer Test - khong thuc hien duoc attempt nao.",
+            Message = $"[ACK][FAIL] Buzzer Test - That bai sau {maxRetries} lan thu.",
         };
     }
 
@@ -1217,6 +1453,9 @@ public class BellDeviceTestService : IBellDeviceTestService
         }
         finally
         {
+            progress?.Report("[INFO] WDI Test: delay 2s de G6T on dinh truoc khi gui CloseWdi OFF cleanup.");
+            await Task.Delay(2000, ct).ConfigureAwait(false);
+            
             progress?.Report("[INFO] WDI Test: gui CloseWdi OFF truoc khi ket thuc (du PASS hay FAIL).");
             try
             {
@@ -1853,122 +2092,6 @@ public class BellDeviceTestService : IBellDeviceTestService
             StepName = "Button Test",
             IsPassed = passed,
             Message = message,
-        };
-    }
-
-    private async Task<TestStepResult> RunBuzzerTestAttemptAsync(
-        int attempt,
-        TimeSpan ackTimeout,
-        IProgress<string>? progress,
-        CancellationToken ct)
-    {
-        progress?.Report($"[STEP] Buzzer Test attempt {attempt}: gui TestButton 0x02 toi G6T (timeout 5s), delay 3s, gui RS485 buzzer_self_test 0x11 toi 3 lan (kiem tra ACK sau moi lan)");
-
-        Task<G6TResponse> g6tTask;
-        using var g6tAckCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        g6tAckCts.CancelAfter(ackTimeout);
-
-        try
-        {
-            g6tTask = _testOrchestrator.TestButtonBuzzerAsync(g6tAckCts.Token);
-        }
-        catch (Exception ex) when (ex is OperationCanceledException or TimeoutException or HardwareException or InvalidOperationException)
-        {
-            var message = $"[ACK][FAIL] Buzzer Test - G6T TestButton send loi: {ex.Message}";
-            progress?.Report(message);
-            return new TestStepResult
-            {
-                StepName = "Buzzer Test",
-                IsPassed = false,
-                Message = message,
-            };
-        }
-
-        progress?.Report("[INFO] Buzzer Test: delay 3s truoc khi gui RS485 buzzer_self_test.");
-        await Task.Delay(3000, ct).ConfigureAwait(false);
-
-        // Gui RS485 buzzer_self_test toi 3 lan, kiem tra G6T ACK sau moi lan
-        progress?.Report("[INFO] Buzzer Test: gui RS485 buzzer_self_test (0x11), kiem tra ACK sau moi lan.");
-        int totalRs485Sent = 0;
-        
-        for (int i = 1; i <= 3; i++)
-        {
-            try
-            {
-                progress?.Report($"[INFO] Buzzer RS485 - Lan {i}/3");
-                await _rs485Service!.SendBuzzerSelfTestNoAckAsync(progress, ct).ConfigureAwait(false);
-                totalRs485Sent = i;
-            }
-            catch (Exception ex) when (ex is OperationCanceledException or TimeoutException or InvalidDataException or InvalidOperationException or HardwareException)
-            {
-                var message = $"[ACK][FAIL] Buzzer RS485 lan {i} - {ex.Message}";
-                progress?.Report(message);
-                return new TestStepResult
-                {
-                    StepName = "Buzzer Test",
-                    IsPassed = false,
-                    Message = message,
-                };
-            }
-
-            // Delay 1s sau moi lan gui
-            await Task.Delay(1000, ct).ConfigureAwait(false);
-
-            // Kiem tra G6T da ACK chua (non-blocking check)
-            if (g6tTask.IsCompleted)
-            {
-                progress?.Report($"[INFO] G6T da ACK sau RS485 lan {i}, dung gui them.");
-                break;
-            }
-            else if (i < 3)
-            {
-                progress?.Report($"[INFO] G6T chua ACK sau RS485 lan {i}, tiep tuc gui lan {i + 1}.");
-            }
-        }
-
-        // Cho G6T ACK con lai (neu chua completed)
-        TestStepResult g6tResult;
-        try
-        {
-            var g6tResponse = await g6tTask.ConfigureAwait(false);
-            progress?.Report($"[TX][G6T] {BitConverter.ToString(g6tResponse.TxFrame).Replace("-", " ")}");
-            progress?.Report($"[RX][G6T] {BitConverter.ToString(g6tResponse.RxFrame).Replace("-", " ")}");
-
-            var g6tMessage = g6tResponse.IsSuccess
-                ? $"[ACK][PASS] G6T TestButton - ACK OK sau {totalRs485Sent} lan gui RS485{FormatG6TFrameLines(g6tResponse)}"
-                : $"[ACK][FAIL] G6T TestButton - Status=0x{(byte)g6tResponse.Status:X2} ({g6tResponse.Status}) sau {totalRs485Sent} lan gui RS485{FormatG6TFrameLines(g6tResponse)}";
-            progress?.Report(g6tMessage);
-            g6tResult = new TestStepResult
-            {
-                StepName = "G6T TestButton",
-                IsPassed = g6tResponse.IsSuccess,
-                Message = g6tMessage,
-            };
-        }
-        catch (Exception ex) when (ex is OperationCanceledException or TimeoutException or HardwareException or InvalidOperationException)
-        {
-            var message = $"[ACK][FAIL] G6T TestButton - timeout/loi sau {ackTimeout.TotalSeconds:0.#}s va {totalRs485Sent} lan gui RS485: {ex.Message}";
-            progress?.Report(message);
-            g6tResult = new TestStepResult
-            {
-                StepName = "G6T TestButton",
-                IsPassed = false,
-                Message = message,
-            };
-        }
-
-        var passed = g6tResult.IsPassed;
-        var resultMessage =
-            $"[ACK][{(passed ? "PASS" : "FAIL")}] Buzzer Test - " +
-            $"G6T={(g6tResult.IsPassed ? "PASS" : "FAIL")}, RS485={totalRs485Sent}_TIMES\n" +
-            $"  G6T: {g6tResult.Message}";
-        progress?.Report(resultMessage);
-
-        return new TestStepResult
-        {
-            StepName = "Buzzer Test",
-            IsPassed = passed,
-            Message = resultMessage,
         };
     }
 

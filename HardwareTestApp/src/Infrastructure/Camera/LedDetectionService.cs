@@ -201,6 +201,7 @@ public sealed class LedDetectionService : ILedDetectionService
         CancellationToken ct)
     {
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeoutCts.CancelAfter(timeout); // ← FIX: Thêm dòng này để set timeout
 
         var roiNames = new[] { "ROI1", "ROI2", "ROI3" };
         var requiredByRoi = new[] { LedColorFlags.Blue, LedColorFlags.Yellow, LedColorFlags.Red };

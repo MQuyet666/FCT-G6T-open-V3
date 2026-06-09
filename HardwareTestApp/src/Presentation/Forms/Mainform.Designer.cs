@@ -493,8 +493,9 @@ namespace FCT.G6T.Presentation.Forms
             button7.Name = "button7";
             button7.Size = new Size(102, 33);
             button7.TabIndex = 28;
-            button7.Text = "Alarm";
+            button7.Text = "Button2 OFF";
             button7.UseVisualStyleBackColor = true;
+            button7.Click += button7_Click;
             // 
             // Mainform
             // 

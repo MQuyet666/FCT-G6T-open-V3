@@ -22,14 +22,28 @@
     "steps": [
       {
         "order": 1,
-        "description": "G6T TestButton 0x02 + RS485 buzzer_self_test 0x11",
-        "command": "G6T_TEST_BUTTON 0x02; RS485_RUN_SINGLE_TEST 0x11",
+        "description": "Step 1: G6T ButtonBell2 ON (0x08 02 01), cho ACK 3s, delay 3s",
+        "command": "G6T_BUTTON_BELL2_ON",
         "expectedLed": "",
         "timeout": 3000,
-        "maxRetry": 1
+        "maxRetry": 3
+      },
+      {
+        "order": 2,
+        "description": "Step 2+3: Song song gui RS485 buzzer_self_test (0x11) + G6T ReadSensorSignal (0x0A), cho response 5s",
+        "command": "RS485_BUZZER_SELF_TEST_NO_ACK; G6T_READ_SENSOR_SIGNAL",
+        "expectedLed": "",
+        "timeout": 5000,
+        "maxRetry": 3
       }
     ],
-    "teardown": []
+    "teardown": [
+      {
+        "order": 1,
+        "description": "ButtonBell2 OFF (0x08 02 00) cleanup",
+        "command": "G6T_BUTTON_BELL2_OFF"
+      }
+    ]
   },
   {
     "id": "TC_BELL_03",

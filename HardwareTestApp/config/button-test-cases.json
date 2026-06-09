@@ -12,32 +12,6 @@
         "timeout": 5000,
         "maxRetry": 1
       }
-    ],
-    "teardown": [
-      {
-        "order": 1,
-        "description": "Turn off power",
-        "command": "POWER_OFF",
-        "expectedLed": "",
-        "timeout": 3000,
-        "maxRetry": 0
-      },
-      {
-        "order": 2,
-        "description": "Reset calib pin",
-        "command": "CALIB_OFF",
-        "expectedLed": "",
-        "timeout": 3000,
-        "maxRetry": 0
-      },
-      {
-        "order": 3,
-        "description": "Turn off UART relay",
-        "command": "UART_OFF",
-        "expectedLed": "",
-        "timeout": 3000,
-        "maxRetry": 0
-      }
     ]
   },
   {
@@ -53,32 +27,6 @@
         "timeout": 3000,
         "maxRetry": 1
       }
-    ],
-    "teardown": [
-      {
-        "order": 1,
-        "description": "Turn off power",
-        "command": "POWER_OFF",
-        "expectedLed": "",
-        "timeout": 3000,
-        "maxRetry": 0
-      },
-      {
-        "order": 2,
-        "description": "Reset calib pin",
-        "command": "CALIB_OFF",
-        "expectedLed": "",
-        "timeout": 3000,
-        "maxRetry": 0
-      },
-      {
-        "order": 3,
-        "description": "Turn off UART relay",
-        "command": "UART_OFF",
-        "expectedLed": "",
-        "timeout": 3000,
-        "maxRetry": 0
-      }
     ]
   },
   {
@@ -93,32 +41,6 @@
         "expectedLed": "ROI3=RED_BLINK_3",
         "timeout": 15000,
         "maxRetry": 1
-      }
-    ],
-    "teardown": [
-      {
-        "order": 1,
-        "description": "Turn off power",
-        "command": "POWER_OFF",
-        "expectedLed": "",
-        "timeout": 3000,
-        "maxRetry": 0
-      },
-      {
-        "order": 2,
-        "description": "Reset calib pin",
-        "command": "CALIB_OFF",
-        "expectedLed": "",
-        "timeout": 3000,
-        "maxRetry": 0
-      },
-      {
-        "order": 3,
-        "description": "Turn off UART relay",
-        "command": "UART_OFF",
-        "expectedLed": "",
-        "timeout": 3000,
-        "maxRetry": 0
       }
     ]
   }
