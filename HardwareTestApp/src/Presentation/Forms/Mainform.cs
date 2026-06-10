@@ -142,14 +142,22 @@ namespace FCT.G6T.Presentation.Forms
             pnlCamera.Controls.Add(_bellCameraPreview);
         }
 
+        /// <summary>
+        /// DEPRECATED: Chỉ dùng cho Smoke/Heat/Button. KHÔNG dùng cho Bell.
+        /// Bell có interface riêng và logic riêng biệt.
+        /// </summary>
         private ISmokeDeviceTestService ActiveDeviceTestService =>
             _currentDeviceType.Equals("heat", StringComparison.OrdinalIgnoreCase)
                 ? _heatDeviceTestService
-                : _currentDeviceType.Equals("bell", StringComparison.OrdinalIgnoreCase)
-                    ? _bellDeviceTestService
-                    : _currentDeviceType.Equals("button", StringComparison.OrdinalIgnoreCase)
-                        ? _buttonDeviceTestService
-                        : _smokeDeviceTestService;
+                : _currentDeviceType.Equals("button", StringComparison.OrdinalIgnoreCase)
+                    ? _buttonDeviceTestService
+                    : _smokeDeviceTestService;
+
+        /// <summary>
+        /// Kiểm tra xem device hiện tại có phải Bell không.
+        /// Bell có logic test riêng, không dùng chung với Smoke/Heat/Button.
+        /// </summary>
+        private bool IsBellDevice => _currentDeviceType.Equals("bell", StringComparison.OrdinalIgnoreCase);
 
         private void btnClear_Click(object sender, EventArgs e)
         {
@@ -322,6 +330,13 @@ namespace FCT.G6T.Presentation.Forms
                     // ========================================
                     var progressForButton = new Progress<string>(HandleProgressLog);
 
+                    // Bell device không support RunAfterFlashAsync
+                    if (IsBellDevice)
+                    {
+                        AppendLog("[ERROR] Bell device khong ho tro RFP Flash Automation.");
+                        return;
+                    }
+
                     var buttonLoraResults = await ActiveDeviceTestService.RunAfterFlashAsync(
                         g6tComPort,
                         detectorComPort,
@@ -353,7 +368,15 @@ namespace FCT.G6T.Presentation.Forms
                     try
                     {
                         await Task.Delay(200).ConfigureAwait(true);
-                        rfpRestoreResults = await ActiveDeviceTestService.SendResetAsync(g6tComPort, new Progress<string>(AppendLog), ct).ConfigureAwait(true);
+                        
+                        if (IsBellDevice)
+                        {
+                            rfpRestoreResults = await _bellDeviceTestService.SendResetAsync(g6tComPort, new Progress<string>(AppendLog), ct).ConfigureAwait(true);
+                        }
+                        else
+                        {
+                            rfpRestoreResults = await ActiveDeviceTestService.SendResetAsync(g6tComPort, new Progress<string>(AppendLog), ct).ConfigureAwait(true);
+                        }
                     }
                     catch (TimeoutException ex)
                     {
@@ -417,9 +440,18 @@ namespace FCT.G6T.Presentation.Forms
                         comboBox1.SelectedItem as string,
                         progressForTest,
                         ct).ConfigureAwait(true)
-                    : await ActiveDeviceTestService.RunStartSequenceAsync(
-                        g6tComPort,
-                        detectorComPort,
+                    : IsBellDevice
+                        ? await _bellDeviceTestService.RunStartSequenceAsync(
+                            g6tComPort,
+                            detectorComPort,
+                            roi1ForTest,
+                            _currentDeviceType,
+                            buttonRoisForTest,
+                            progressForTest,
+                            ct).ConfigureAwait(true)
+                        : await ActiveDeviceTestService.RunStartSequenceAsync(
+                            g6tComPort,
+                            detectorComPort,
                         roi1ForTest,
                         _currentDeviceType,
                         buttonRoisForTest,
@@ -476,7 +508,15 @@ namespace FCT.G6T.Presentation.Forms
                     try
                     {
                         await Task.Delay(200).ConfigureAwait(true); // give UI moment to render
-                        restoreStepResults = await ActiveDeviceTestService.SendResetAsync(g6tComPort, new Progress<string>(AppendLog), ct).ConfigureAwait(true);
+                        
+                        if (IsBellDevice)
+                        {
+                            restoreStepResults = await _bellDeviceTestService.SendResetAsync(g6tComPort, new Progress<string>(AppendLog), ct).ConfigureAwait(true);
+                        }
+                        else
+                        {
+                            restoreStepResults = await ActiveDeviceTestService.SendResetAsync(g6tComPort, new Progress<string>(AppendLog), ct).ConfigureAwait(true);
+                        }
                     }
                     catch (TimeoutException ex)
                     {
@@ -1136,46 +1176,10 @@ namespace FCT.G6T.Presentation.Forms
                 UpdateButtonRoiIndicators(message);
             }
 
-            // Update test result indicators based on realtime progress messages
-            if (message.StartsWith("[SENDING]", StringComparison.OrdinalIgnoreCase) ||
-                message.StartsWith("[WAITING]", StringComparison.OrdinalIgnoreCase))
-            {
-                // format: [SENDING] <StepName> -> <Port>
-                // extract full step name between the bracket and '->' to support multi-word names
-                var idx = message.IndexOf(']');
-                if (idx >= 0 && idx + 1 < message.Length)
-                {
-                    var after = message[(idx + 1)..].Trim();
-                    var arrowIdx = after.IndexOf("->", StringComparison.Ordinal);
-                    var stepNameFull = arrowIdx >= 0 ? after.Substring(0, arrowIdx).Trim() : after;
-
-                    if (stepNameFull.IndexOf("LED", StringComparison.OrdinalIgnoreCase) >= 0 || message.Contains("LED", StringComparison.OrdinalIgnoreCase))
-                    {
-                        SetTestRunning("LED Test");
-                    }
-
-                    if (stepNameFull.IndexOf("Button", StringComparison.OrdinalIgnoreCase) >= 0 || message.Contains("Button", StringComparison.OrdinalIgnoreCase))
-                    {
-                        SetTestRunning("Button Test");
-                    }
-
-                    if (stepNameFull.IndexOf("Lora", StringComparison.OrdinalIgnoreCase) >= 0 || message.Contains("Lora", StringComparison.OrdinalIgnoreCase))
-                    {
-                        SetTestRunning("Lora Test");
-                    }
-
-                    if (stepNameFull.IndexOf("Read Value", StringComparison.OrdinalIgnoreCase) >= 0 || message.Contains("Read Value", StringComparison.OrdinalIgnoreCase))
-                    {
-                        SetTestRunning("Read Value Test");
-                    }
-
-                    // Bell device test steps - set running based on step name
-                    if (_currentDeviceType.Equals("bell", StringComparison.OrdinalIgnoreCase))
-                    {
-                        SetTestRunning(stepNameFull);
-                    }
-                }
-            }
+            // ========================================
+            // PRIORITY 1: Kiểm tra kết quả cuối cùng của các test (PASS/FAIL) TRƯỚC
+            // Phải xử lý trước để tránh bị ghi đè bởi SetTestRunning
+            // ========================================
 
             // Track ACK status for prerequisite: Power
             if (message.Contains("[ACK][PASS]", StringComparison.OrdinalIgnoreCase))
@@ -1194,29 +1198,38 @@ namespace FCT.G6T.Presentation.Forms
                 }
             }
 
-            if (message.Contains("LED Test", StringComparison.OrdinalIgnoreCase) && message.Contains("[ACK][PASS]", StringComparison.OrdinalIgnoreCase))
+            // ========================================
+            // LED Test - Ưu tiên kiểm tra message "LED Test" trước
+            // ========================================
+            if (message.Contains("LED Test", StringComparison.OrdinalIgnoreCase))
+            {
+                if (message.Contains("[ACK][PASS]", StringComparison.OrdinalIgnoreCase))
+                {
+                    AppendLog($"[DEBUG-UI] Calling SetTestPassed('LED Test') from message: {message}");
+                    SetTestPassed("LED Test");
+                }
+                else if (message.Contains("[ACK][FAIL]", StringComparison.OrdinalIgnoreCase))
+                {
+                    AppendLog($"[DEBUG-UI] Calling SetTestFailed('LED Test') from message: {message}");
+                    SetTestFailed("LED Test");
+                }
+            }
+            // Fallback: Nếu message không có "LED Test" nhưng có [ROI1][PASS] hoặc LED ROI Detect
+            // và Power ACK đã PASS thì mới cập nhật (dùng cho flow cũ)
+            else if ((message.Contains("[ROI1][PASS]", StringComparison.OrdinalIgnoreCase) || 
+                     (message.Contains("LED ROI Detect", StringComparison.OrdinalIgnoreCase) && message.Contains("[ACK][PASS]", StringComparison.OrdinalIgnoreCase)))
+                     && _powerAckPassed)
             {
                 SetTestPassed("LED Test");
             }
-
-            if (message.Contains("LED Test", StringComparison.OrdinalIgnoreCase) && message.Contains("[ACK][FAIL]", StringComparison.OrdinalIgnoreCase))
+            else if ((message.Contains("[ACK][FAIL] LED", StringComparison.OrdinalIgnoreCase) || 
+                     (message.Contains("LED ROI Detect", StringComparison.OrdinalIgnoreCase) && message.Contains("[ACK][FAIL]", StringComparison.OrdinalIgnoreCase)))
+                     && _powerAckPassed)
             {
                 SetTestFailed("LED Test");
             }
 
-            // LED Test result: only change indicator if Power ACK is successful
-            if ((message.Contains("[ROI1][PASS]", StringComparison.OrdinalIgnoreCase) || (message.Contains("LED ROI Detect", StringComparison.OrdinalIgnoreCase) && message.Contains("[ACK][PASS]", StringComparison.OrdinalIgnoreCase)))
-                && _powerAckPassed)
-            {
-                SetTestPassed("LED Test");
-            }
-
-            if ((message.Contains("[ACK][FAIL] LED", StringComparison.OrdinalIgnoreCase) || (message.Contains("LED ROI Detect", StringComparison.OrdinalIgnoreCase) && message.Contains("[ACK][FAIL]", StringComparison.OrdinalIgnoreCase)))
-                && _powerAckPassed)
-            {
-                SetTestFailed("LED Test");
-            }
-
+            // Button Test
             if (message.Contains("Button Test", StringComparison.OrdinalIgnoreCase) &&
                 message.Contains("[ACK][PASS]", StringComparison.OrdinalIgnoreCase))
             {
@@ -1229,6 +1242,7 @@ namespace FCT.G6T.Presentation.Forms
                 SetTestFailed("Button Test");
             }
 
+            // Device Test
             if (message.Contains("Device Test", StringComparison.OrdinalIgnoreCase) &&
                 message.Contains("[ACK][PASS]", StringComparison.OrdinalIgnoreCase))
             {
@@ -1241,6 +1255,7 @@ namespace FCT.G6T.Presentation.Forms
                 SetTestFailed("Device Test");
             }
 
+            // Lora Test
             if (message.Contains("[ACK][PASS] Lora", StringComparison.OrdinalIgnoreCase) || message.Contains("Lora Test", StringComparison.OrdinalIgnoreCase) && message.Contains("[ACK][PASS]"))
             {
                 SetTestPassed("Lora Test");
@@ -1251,6 +1266,7 @@ namespace FCT.G6T.Presentation.Forms
                 SetTestFailed("Lora Test");
             }
 
+            // Read Value Test
             if (message.Contains("[ACK][PASS] Read Value", StringComparison.OrdinalIgnoreCase) || message.Contains("Read Value Test", StringComparison.OrdinalIgnoreCase) && message.Contains("[ACK][PASS]"))
             {
                 SetTestPassed("Read Value Test");
@@ -1262,30 +1278,84 @@ namespace FCT.G6T.Presentation.Forms
             }
 
             // ========================================
-            // Bell device test step indicators
+            // PRIORITY 2: Cập nhật trạng thái RUNNING dựa trên [SENDING] hoặc [WAITING]
+            // CHỈ set RUNNING nếu message KHÔNG PHẢI là kết quả cuối cùng (không có [ACK])
             // ========================================
-            UpdateQrSerialFromProgress(message);
-            UpdateBellTestStepIndicator(message, "Device ID");
-            UpdateBellTestStepIndicator(message, "Chip ID");
-            UpdateBellTestStepIndicator(message, "Firmware Version");
-            UpdateBellTestStepIndicator(message, "Server Config");
-            UpdateBellTestStepIndicator(message, "Time Valid");
-            UpdateBellTestStepIndicator(message, "Buzzer Self Test");
-            UpdateBellTestStepIndicator(message, "LED Test");
-            UpdateBellTestStepIndicator(message, "Buzzer Test");
-            UpdateBellTestStepIndicator(message, "Relay Self Test");
-            UpdateBellTestStepIndicator(message, "Button Idle");
-            UpdateBellTestStepIndicator(message, "Power Source");
-            UpdateBellTestStepIndicator(message, "NTC Test");
-            UpdateBellTestStepIndicator(message, "WiFi Link Test");
-            UpdateBellButtonStepIndicator(message, "Button Test 1", "Button 1");
-            UpdateBellButtonStepIndicator(message, "Button Test 2", "Button 2");
-            UpdateBellButtonStepIndicator(message, "Button Test 3", "Button 3");
-            UpdateBellTestStepIndicator(message, "Relay1 Test");
-            UpdateBellTestStepIndicator(message, "Relay2 Test");
-            UpdateBellTestStepIndicator(message, "WDI Test");
-            UpdateBellTestStepIndicator(message, "Relay ON");
-            UpdateBellTestStepIndicator(message, "Relay OFF");
+            if ((message.StartsWith("[SENDING]", StringComparison.OrdinalIgnoreCase) ||
+                message.StartsWith("[WAITING]", StringComparison.OrdinalIgnoreCase)) &&
+                !message.Contains("[ACK]", StringComparison.OrdinalIgnoreCase))
+            {
+                // format: [SENDING] <StepName> -> <Port>
+                // extract full step name between the bracket and '->' to support multi-word names
+                var idx = message.IndexOf(']');
+                if (idx >= 0 && idx + 1 < message.Length)
+                {
+                    var after = message[(idx + 1)..].Trim();
+                    var arrowIdx = after.IndexOf("->", StringComparison.Ordinal);
+                    var stepNameFull = arrowIdx >= 0 ? after.Substring(0, arrowIdx).Trim() : after;
+
+                    AppendLog($"[DEBUG-UI] [SENDING/WAITING] stepNameFull='{stepNameFull}'");
+
+                    // CHỈ kiểm tra stepNameFull, KHÔNG kiểm tra toàn bộ message để tránh false positive
+                    if (stepNameFull.Equals("LED Test", StringComparison.OrdinalIgnoreCase) || 
+                        stepNameFull.Contains("LED Test", StringComparison.OrdinalIgnoreCase) ||
+                        stepNameFull.Contains("LED ROI", StringComparison.OrdinalIgnoreCase))
+                    {
+                        AppendLog($"[DEBUG-UI] Calling SetTestRunning('LED Test') from stepNameFull='{stepNameFull}'");
+                        SetTestRunning("LED Test");
+                    }
+                    else if (stepNameFull.Equals("Button Test", StringComparison.OrdinalIgnoreCase) || 
+                             stepNameFull.Contains("Button Test", StringComparison.OrdinalIgnoreCase))
+                    {
+                        SetTestRunning("Button Test");
+                    }
+                    else if (stepNameFull.Equals("Lora Test", StringComparison.OrdinalIgnoreCase) || 
+                             stepNameFull.Contains("Lora", StringComparison.OrdinalIgnoreCase))
+                    {
+                        SetTestRunning("Lora Test");
+                    }
+                    else if (stepNameFull.Equals("Read Value Test", StringComparison.OrdinalIgnoreCase) || 
+                             stepNameFull.Contains("Read Value", StringComparison.OrdinalIgnoreCase))
+                    {
+                        SetTestRunning("Read Value Test");
+                    }
+                    // Bell device test steps - set running based on step name
+                    else if (_currentDeviceType.Equals("bell", StringComparison.OrdinalIgnoreCase))
+                    {
+                        SetTestRunning(stepNameFull);
+                    }
+                }
+            }
+
+            // ========================================
+            // Bell device test step indicators
+            // CHỈ cập nhật nếu đang test Bell device
+            // ========================================
+            if (_currentDeviceType.Equals("bell", StringComparison.OrdinalIgnoreCase))
+            {
+                UpdateQrSerialFromProgress(message);
+                UpdateBellTestStepIndicator(message, "Device ID");
+                UpdateBellTestStepIndicator(message, "Chip ID");
+                UpdateBellTestStepIndicator(message, "Firmware Version");
+                UpdateBellTestStepIndicator(message, "Server Config");
+                UpdateBellTestStepIndicator(message, "Time Valid");
+                UpdateBellTestStepIndicator(message, "Buzzer Self Test");
+                UpdateBellTestStepIndicator(message, "LED Test");
+                UpdateBellTestStepIndicator(message, "Buzzer Test");
+                UpdateBellTestStepIndicator(message, "Relay Self Test");
+                UpdateBellTestStepIndicator(message, "Button Idle");
+                UpdateBellTestStepIndicator(message, "Power Source");
+                UpdateBellTestStepIndicator(message, "NTC Test");
+                UpdateBellTestStepIndicator(message, "WiFi Link Test");
+                UpdateBellButtonStepIndicator(message, "Button Test 1", "Button 1");
+                UpdateBellButtonStepIndicator(message, "Button Test 2", "Button 2");
+                UpdateBellButtonStepIndicator(message, "Button Test 3", "Button 3");
+                UpdateBellTestStepIndicator(message, "Relay1 Test");
+                UpdateBellTestStepIndicator(message, "Relay2 Test");
+                UpdateBellTestStepIndicator(message, "WDI Test");
+                UpdateBellTestStepIndicator(message, "Relay ON");
+                UpdateBellTestStepIndicator(message, "Relay OFF");
+            }
 
             AppendLog(message);
         }
@@ -1390,12 +1460,18 @@ namespace FCT.G6T.Presentation.Forms
 
         private void UpdateConnectButtonText()
         {
-            button2.Text = ActiveDeviceTestService.IsConnected ? "G6T Disconnect" : "G6T Connect";
+            var isConnected = IsBellDevice 
+                ? _bellDeviceTestService.IsConnected 
+                : ActiveDeviceTestService.IsConnected;
+            button2.Text = isConnected ? "G6T Disconnect" : "G6T Connect";
         }
 
         private void UpdateDetectorConnectButtonText()
         {
-            button3.Text = ActiveDeviceTestService.IsDetectorConnected ? "DT Disconnect" : "DT Connect";
+            var isConnected = IsBellDevice 
+                ? _bellDeviceTestService.IsDetectorConnected 
+                : ActiveDeviceTestService.IsDetectorConnected;
+            button3.Text = isConnected ? "DT Disconnect" : "DT Connect";
         }
         private void UpdateQrConnectButtonText()
         {
@@ -1613,7 +1689,10 @@ namespace FCT.G6T.Presentation.Forms
             if (_testStatusLeds.TryGetValue(testName, out var led))
             {
                 if (!led.IsDisposed && led.IsHandleCreated)
+                {
                     led.BackColor = Color.Gray;
+                    AppendLog($"[DEBUG-UI] SetTestRunning('{testName}') - LED BackColor set to Gray");
+                }
             }
 
             if (_testStatusLabels.TryGetValue(testName, out var status))
@@ -1641,15 +1720,31 @@ namespace FCT.G6T.Presentation.Forms
                 var isBellMode = _currentDeviceType.Equals("bell", StringComparison.OrdinalIgnoreCase);
                 var busLabel = isBellMode ? "UART" : "UART";
 
-                if (ActiveDeviceTestService.IsDetectorConnected)
+                if (IsBellDevice)
                 {
-                    await ActiveDeviceTestService.DisconnectDetectorAsync().ConfigureAwait(true);
-                    AppendLog($"Disconnect DT COM ({busLabel}): {detectorComPort}");
+                    if (_bellDeviceTestService.IsDetectorConnected)
+                    {
+                        await _bellDeviceTestService.DisconnectDetectorAsync().ConfigureAwait(true);
+                        AppendLog($"Disconnect DT COM ({busLabel}): {detectorComPort}");
+                    }
+                    else
+                    {
+                        await _bellDeviceTestService.ConnectDetectorAsync(detectorComPort).ConfigureAwait(true);
+                        AppendLog($"Connect DT COM ({busLabel}): {detectorComPort} @ 9600");
+                    }
                 }
                 else
                 {
-                    await ActiveDeviceTestService.ConnectDetectorAsync(detectorComPort).ConfigureAwait(true);
-                    AppendLog($"Connect DT COM ({busLabel}): {detectorComPort} @ 9600");
+                    if (ActiveDeviceTestService.IsDetectorConnected)
+                    {
+                        await ActiveDeviceTestService.DisconnectDetectorAsync().ConfigureAwait(true);
+                        AppendLog($"Disconnect DT COM ({busLabel}): {detectorComPort}");
+                    }
+                    else
+                    {
+                        await ActiveDeviceTestService.ConnectDetectorAsync(detectorComPort).ConfigureAwait(true);
+                        AppendLog($"Connect DT COM ({busLabel}): {detectorComPort} @ 9600");
+                    }
                 }
 
                 UpdateDetectorConnectButtonText();
@@ -1703,7 +1798,18 @@ namespace FCT.G6T.Presentation.Forms
             if (_testStatusLeds.TryGetValue(testName, out var led))
             {
                 if (!led.IsDisposed && led.IsHandleCreated)
+                {
                     led.BackColor = Color.Lime;
+                    AppendLog($"[DEBUG-UI] SetTestPassed('{testName}') - LED BackColor set to Lime");
+                }
+                else
+                {
+                    AppendLog($"[DEBUG-UI] SetTestPassed('{testName}') - LED control is disposed or handle not created");
+                }
+            }
+            else
+            {
+                AppendLog($"[DEBUG-UI] SetTestPassed('{testName}') - LED control NOT FOUND in _testStatusLeds dictionary. Available keys: {string.Join(", ", _testStatusLeds.Keys)}");
             }
 
             if (_testStatusLabels.TryGetValue(testName, out var status))
@@ -1818,17 +1924,35 @@ namespace FCT.G6T.Presentation.Forms
                     return;
                 }
 
-                if (ActiveDeviceTestService.IsConnected)
+                if (IsBellDevice)
                 {
-                    await ActiveDeviceTestService.DisconnectAsync().ConfigureAwait(true);
-                    AppendLog($"Disconnect G6T COM: {g6tComPort}");
+                    if (_bellDeviceTestService.IsConnected)
+                    {
+                        await _bellDeviceTestService.DisconnectAsync().ConfigureAwait(true);
+                        AppendLog($"Disconnect G6T COM: {g6tComPort}");
+                    }
+                    else
+                    {
+                        await _bellDeviceTestService.ConnectAsync(g6tComPort).ConfigureAwait(true);
+                        AppendLog($"Connect G6T COM: {g6tComPort}");
+                        using var connectCts = new CancellationTokenSource();
+                        await _bellDeviceTestService.PrepareOnConnectAsync(g6tComPort, new Progress<string>(HandleProgressLog), connectCts.Token).ConfigureAwait(true);
+                    }
                 }
                 else
                 {
-                    await ActiveDeviceTestService.ConnectAsync(g6tComPort).ConfigureAwait(true);
-                    AppendLog($"Connect G6T COM: {g6tComPort}");
-                    using var connectCts = new CancellationTokenSource();
-                    await ActiveDeviceTestService.PrepareOnConnectAsync(g6tComPort, new Progress<string>(HandleProgressLog), connectCts.Token).ConfigureAwait(true);
+                    if (ActiveDeviceTestService.IsConnected)
+                    {
+                        await ActiveDeviceTestService.DisconnectAsync().ConfigureAwait(true);
+                        AppendLog($"Disconnect G6T COM: {g6tComPort}");
+                    }
+                    else
+                    {
+                        await ActiveDeviceTestService.ConnectAsync(g6tComPort).ConfigureAwait(true);
+                        AppendLog($"Connect G6T COM: {g6tComPort}");
+                        using var connectCts = new CancellationTokenSource();
+                        await ActiveDeviceTestService.PrepareOnConnectAsync(g6tComPort, new Progress<string>(HandleProgressLog), connectCts.Token).ConfigureAwait(true);
+                    }
                 }
 
                 UpdateConnectButtonText();

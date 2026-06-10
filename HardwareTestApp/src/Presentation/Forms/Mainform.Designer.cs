@@ -91,7 +91,7 @@ namespace FCT.G6T.Presentation.Forms
             // 
             // btnStart
             // 
-            btnStart.Location = new Point(60, 519);
+            btnStart.Location = new Point(56, 558);
             btnStart.Name = "btnStart";
             btnStart.Size = new Size(513, 88);
             btnStart.TabIndex = 2;
@@ -271,9 +271,9 @@ namespace FCT.G6T.Presentation.Forms
             // pnlStatus
             // 
             pnlStatus.BackColor = Color.Gray;
-            pnlStatus.Location = new Point(14, 426);
+            pnlStatus.Location = new Point(14, 403);
             pnlStatus.Name = "pnlStatus";
-            pnlStatus.Size = new Size(600, 77);
+            pnlStatus.Size = new Size(600, 149);
             pnlStatus.TabIndex = 1;
             pnlStatus.Paint += pnlStatus_Paint;
             // 

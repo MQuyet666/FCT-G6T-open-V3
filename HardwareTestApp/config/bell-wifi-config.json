@@ -21,9 +21,9 @@
     "wifiTestSettings":  {
                              "minRssi":  -75,
                              "waitForConnectionTimeout":  30000,
-                             "verifyConnectionRetry":  3,
+                             "verifyConnectionRetry":  2,
                              "verifyConnectionDelay":  3000,
-                             "initialWaitBeforeVerify":  5000
+                             "initialWaitBeforeVerify":  3000
                          },
     "serverConfig":  {
                          "defaultUri":  "mqtt://192.168.1.100:1883",
