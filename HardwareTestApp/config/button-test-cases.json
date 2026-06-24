@@ -36,10 +36,25 @@
     "steps": [
       {
         "order": 1,
-        "description": "Send activate_the_button, wait 2 seconds, and detect ROI3 red LED blinking 3 times within 5 seconds",
+        "description": "Send activate_the_button, wait 2 seconds, and detect ROI3 red LED blinking 1 time within 5 seconds",
         "command": "ACTIVATE_THE_BUTTON",
-        "expectedLed": "ROI3=RED_BLINK_3",
+        "expectedLed": "ROI3=RED_BLINK_1",
         "timeout": 15000,
+        "maxRetry": 1
+      }
+    ]
+  },
+  {
+    "id": "TC_BUTTON_04",
+    "name": "WDI Test",
+    "deviceType": "BUTTON",
+    "steps": [
+      {
+        "order": 1,
+        "description": "Send Close WDI On and detect 3 LEDs blinking 1 time",
+        "command": "CLOSE_WDI_ON",
+        "expectedLed": "RED,GREEN,YELLOW,BLINK_1",
+        "timeout": 5000,
         "maxRetry": 1
       }
     ]

@@ -58,4 +58,19 @@ public interface IRfpWindowAutomation
     /// <param name="ct">Cancellation token.</param>
     /// <returns>True if successful, false otherwise.</returns>
     Task<bool> CloseRfpAsync(IntPtr windowHandle, CancellationToken ct = default);
+
+    /// <summary>
+    /// Waits for RFP flashing to complete by monitoring OK button color (green = success).
+    /// This is more reliable than fixed delay because flash time varies by firmware size.
+    /// </summary>
+    /// <param name="windowHandle">Window handle of the RFP window.</param>
+    /// <param name="timeout">Maximum time to wait for completion.</param>
+    /// <param name="checkIntervalMs">Interval between checks in milliseconds (default: 500ms).</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>True if flash completed successfully (OK button green), false if timeout or error.</returns>
+    Task<bool> WaitForFlashCompleteAsync(
+        IntPtr windowHandle,
+        TimeSpan timeout,
+        int checkIntervalMs = 500,
+        CancellationToken ct = default);
 }

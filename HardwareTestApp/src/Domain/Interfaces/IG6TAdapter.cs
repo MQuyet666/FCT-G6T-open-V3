@@ -12,6 +12,16 @@ public interface IG6TAdapter : IDisposable
     Task SendCommandNoAckAsync(G6TCommand command, CancellationToken ct = default);
 
     /// <summary>
+    /// Bật 3 button1 cùng lúc. Frame TX: 1F 2F 3F FF 01 0B &lt;BCC&gt;
+    /// </summary>
+    Task<G6TResponse> Button3OnAsync(CancellationToken ct = default);
+
+    /// <summary>
+    /// Tắt 3 button1 cùng lúc. Frame TX: 1F 2F 3F FF 01 0C &lt;BCC&gt;
+    /// </summary>
+    Task<G6TResponse> Button3OffAsync(CancellationToken ct = default);
+
+    /// <summary>
     /// Đọc 1 frame G6T gửi về mà không gửi lệnh trước.
     /// Trả về null nếu timeout hoặc frame không hợp lệ.
     /// </summary>

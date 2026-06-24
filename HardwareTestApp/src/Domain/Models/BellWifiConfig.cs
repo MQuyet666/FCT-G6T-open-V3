@@ -63,6 +63,11 @@ public class ServerConfig
     public string Username { get; set; } = string.Empty;
     public string Password { get; set; } = string.Empty;
     public string Description { get; set; } = string.Empty;
+    
+    // Certificate paths for MQTTS (SSL/TLS)
+    public string CaCertPath { get; set; } = string.Empty;      // CA certificate file path
+    public string ClientCertPath { get; set; } = string.Empty;  // Client certificate file path (optional)
+    public string ClientKeyPath { get; set; } = string.Empty;   // Client private key file path (optional)
 }
 
 /// <summary>

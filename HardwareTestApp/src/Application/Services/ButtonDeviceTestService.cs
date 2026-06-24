@@ -28,6 +28,7 @@ public class ButtonDeviceTestService : IButtonDeviceTestService
     private readonly ICameraPreviewAppService _cameraPreview;
     private readonly ILedDetectionService _ledDetectionService;
     private readonly ILogger<ButtonDeviceTestService> _logger;
+    private readonly ITestLogService? _testLogService;
 
     public ButtonDeviceTestService(
         TestOrchestrator testOrchestrator,
@@ -42,7 +43,8 @@ public class ButtonDeviceTestService : IButtonDeviceTestService
         TimeSpan detectorAckTimeout,
         TimeSpan ledDetectTimeout,
         TimeSpan buttonTestTimeout,
-        TimeSpan ledDetectPollDelay)
+        TimeSpan ledDetectPollDelay,
+        ITestLogService? testLogService = null)
     {
         _testOrchestrator = testOrchestrator;
         _g6tAdapter = g6tAdapter;
@@ -57,6 +59,7 @@ public class ButtonDeviceTestService : IButtonDeviceTestService
         _ledDetectTimeout = ledDetectTimeout;
         _buttonTestTimeout = buttonTestTimeout;
         _ledDetectPollDelay = ledDetectPollDelay;
+        _testLogService = testLogService;
     }
 
     public bool IsConnected => _g6tAdapter.IsConnected;
@@ -96,6 +99,9 @@ public class ButtonDeviceTestService : IButtonDeviceTestService
         {
             throw new ArgumentException("Chưa chọn G6T COM.", nameof(g6tComPort));
         }
+        
+        // Bắt đầu test session và ghi log vào file
+        _testLogService?.StartTestSession("button", qrValue ?? "");
 
         if (!_g6tAdapter.IsConnected)
         {
@@ -231,11 +237,12 @@ public class ButtonDeviceTestService : IButtonDeviceTestService
             return results;
         }
 
-        progress?.Report("[STEP] Write Serial: delay 1s");
-        await Task.Delay(TimeSpan.FromSeconds(1), ct).ConfigureAwait(false);
-
+        // Delay 1s để thiết bị xử lý serial trước khi ghi QR
         if (!string.IsNullOrWhiteSpace(qrValue))
         {
+            progress?.Report("[INFO] Delay 1s de thiet bi xu ly serial truoc khi ghi QR...");
+            await Task.Delay(1000, ct).ConfigureAwait(false);
+            
             progress?.Report($"[STEP] Write QR: gui frame toi DT COM, QR={qrValue}, cho phan hoi {_detectorAckTimeout.TotalSeconds:0.#}s moi lan");
             var writeQrResult = await ExecuteDetectorWriteStepAsync(
                 stepName: "Write QR",
@@ -249,9 +256,6 @@ public class ButtonDeviceTestService : IButtonDeviceTestService
                 progress?.Report("[ACK][FAIL] Write QR - dừng flow.");
                 return results;
             }
-
-            progress?.Report("[STEP] Write QR: delay 1s");
-            await Task.Delay(TimeSpan.FromSeconds(1), ct).ConfigureAwait(false);
         }
 
         progress?.Report($"[STEP] Lora Test: gui frame toi DT COM, cho phan hoi {_detectorAckTimeout.TotalSeconds:0.#}s moi lan");
@@ -298,7 +302,7 @@ public class ButtonDeviceTestService : IButtonDeviceTestService
             return results;
         }
 
-        progress?.Report("[STEP] Button Test: gui activate_the_button toi G6T, delay 2s, roi detect ROI3 do blink 3 lan trong 5s");
+        progress?.Report("[STEP] Button Test: gui activate_the_button toi G6T, delay 2s, roi detect ROI3 do blink 1 lan trong 5s");
         TestStepResult? buttonTestResult = null;
         const int maxAttempts = 2; // initial + 1 retry
         for (var attempt = 1; attempt <= maxAttempts; attempt++)
@@ -374,12 +378,38 @@ public class ButtonDeviceTestService : IButtonDeviceTestService
             }
         }
 
+        // ========================================
+        // STEP 13: WDI Test (sau khi Button Test PASS)
+        // ========================================
+        if (buttonTestResult != null && buttonTestResult.IsPassed)
+        {
+            progress?.Report("[INFO] Button Test PASS: delay 1s truoc khi chay WDI Test.");
+            await Task.Delay(1000, ct).ConfigureAwait(false);
+
+            progress?.Report("[STEP 13] WDI Test - gui Close WDI ON (0x04 01), detect 3 LED blink 1 lan trong 5s");
+            var wdiResult = await RunWdiTestAsync(roi1, buttonRois, progress, ct).ConfigureAwait(false);
+            results.Add(wdiResult);
+
+            if (!wdiResult.IsPassed)
+            {
+                progress?.Report("[ACK][FAIL] Dung flow vi WDI Test that bai.");
+                return results;
+            }
+
+            progress?.Report("[INFO] WDI Test PASS: delay 1s truoc khi ket thuc flow.");
+            await Task.Delay(1000, ct).ConfigureAwait(false);
+        }
+        else
+        {
+            progress?.Report("[INFO] Bo qua WDI Test vi Button Test chua PASS.");
+        }
+
             return results;
         }
         finally
         {
             // ========================================
-            // CLEANUP CUOI CUNG: PowerOff, SetCalibPin OFF, UART OFF (no-ack)
+            // CLEANUP CUOI CUNG: PowerOff, SetCalibPin OFF, UART OFF, Close WDI OFF (no-ack)
             // ALWAYS executes regardless of PASS/FAIL
             // ========================================
             await SendFinalCleanupNoAckAsync(progress, ct).ConfigureAwait(false);
@@ -517,6 +547,7 @@ public class ButtonDeviceTestService : IButtonDeviceTestService
 
     /// <summary>
     /// Not applicable for Button device — Button uses RunButtonAndLoraTestsAsync instead.
+    /// DEPRECATED: Use RunAfterRfpFlashAsync for full flow.
     /// </summary>
     public Task<IReadOnlyList<TestStepResult>> RunAfterFlashAsync(
         string g6tComPort,
@@ -525,7 +556,226 @@ public class ButtonDeviceTestService : IButtonDeviceTestService
         IProgress<string>? progress = null,
         CancellationToken ct = default)
     {
-        throw new NotSupportedException("Button device does not use RunAfterFlashAsync. Use RunButtonAndLoraTestsAsync instead.");
+        throw new NotSupportedException("Button device does not use RunAfterFlashAsync. Use RunAfterRfpFlashAsync instead.");
+    }
+
+    /// <inheritdoc/>
+    public async Task<IReadOnlyList<TestStepResult>> RunAfterRfpFlashAsync(
+        string g6tComPort,
+        string detectorComPort,
+        RoiRegion roi1,
+        string deviceType,
+        IReadOnlyList<RoiRegion>? buttonRois = null,
+        IProgress<string>? progress = null,
+        CancellationToken ct = default,
+        string? qrValue = null)
+    {
+        // For Button device: Run full flow identical to RunStartSequenceAsync but skip LED Test
+        // Button flow: UART On → Calib SET ON → DT COM Connect → Write Serial → Write QR → Lora Test → Lora Read Value → UART Off → Calib Off
+        // NO Button Test in this flow because button device already tested LED during RFP flash
+
+        if (string.IsNullOrWhiteSpace(g6tComPort))
+        {
+            throw new ArgumentException("Chưa chọn G6T COM.", nameof(g6tComPort));
+        }
+
+        if (!_g6tAdapter.IsConnected)
+        {
+            await _g6tAdapter.ConnectAsync(g6tComPort, _g6tBaudRate, ct).ConfigureAwait(false);
+            progress?.Report($"[STEP] Kết nối G6T COM: {g6tComPort}");
+        }
+
+        var results = new List<TestStepResult>();
+
+        try
+        {
+            // ========================================
+            // SKIP STEP 1: Power ON + LED Test (already done by RFP flash)
+            // ========================================
+            progress?.Report("[STEP] Bỏ qua LED Test - đã hoàn thành qua RFP flash.");
+
+            // ========================================
+            // STEP 2: UART On
+            // ========================================
+            progress?.Report("[STEP] UART On: gui frame toi G6T, cho ACK 3s");
+            var uartOnCommand = new G6TCommand { CommandId = G6TCommandId.RelayOutput, Data = new byte[] { 0x05, 0x01 } };
+            var uartOnResult = await ExecuteCommandStepWithRetryAsync(
+                stepName: "UART On",
+                timeout: _ackTimeout,
+                commandFunc: token => _g6tAdapter.SendCommandAsync(uartOnCommand, token),
+                expectedCommandId: G6TCommandId.RelayOutput,
+                results: results,
+                progress: progress,
+                ct: ct).ConfigureAwait(false);
+            if (!uartOnResult.IsPassed)
+            {
+                return results;
+            }
+
+            // ========================================
+            // STEP 3: Calib Set ON
+            // ========================================
+            progress?.Report("[STEP] Calib Set ON: gui frame toi G6T, cho ACK 3s");
+            var calibSetOnResult = await ExecuteCommandStepWithRetryAsync(
+                stepName: "Calib Set ON",
+                timeout: _ackTimeout,
+                commandFunc: token => _testOrchestrator.SetCalibPinAsync(true, token),
+                expectedCommandId: G6TCommandId.SetCalibPin,
+                results: results,
+                progress: progress,
+                ct: ct).ConfigureAwait(false);
+            if (!calibSetOnResult.IsPassed)
+            {
+                return results;
+            }
+
+            // ========================================
+            // STEP 4: DT COM Connect
+            // ========================================
+            if (string.IsNullOrWhiteSpace(detectorComPort))
+            {
+                var message = "[ACK][FAIL] DT COM - Chua chon DT COM.";
+                progress?.Report(message);
+                results.Add(new TestStepResult
+                {
+                    StepName = "DT COM",
+                    IsPassed = false,
+                    Message = message,
+                });
+                return results;
+            }
+
+            if (!_detectorAdapter.IsConnected)
+            {
+                try
+                {
+                    await _detectorAdapter.ConnectAsync(detectorComPort, _detectorBaudRate, ct).ConfigureAwait(false);
+                    progress?.Report($"[STEP] Ket noi DT COM: {detectorComPort}");
+                }
+                catch (Exception ex) when (ex is InvalidOperationException or HardwareException or UnauthorizedAccessException or IOException)
+                {
+                    var message = $"[ACK][FAIL] DT COM - Khong mo duoc {detectorComPort}: {ex.Message}";
+                    progress?.Report(message);
+                    results.Add(new TestStepResult
+                    {
+                        StepName = "DT COM",
+                        IsPassed = false,
+                        Message = message,
+                    });
+                    return results;
+                }
+            }
+            else
+            {
+                progress?.Report($"[STEP] DT COM đã kết nối: {_detectorAdapter.ConnectedComPort}");
+            }
+
+            // ========================================
+            // STEP 5: Write Serial
+            // ========================================
+            progress?.Report("[STEP] Write_seri: ghi serial vao thiet bi, cho ACK trong 2s");
+            var writeSerialResult = await ExecuteDetectorReadStepAsync(
+                stepName: "Write Seri",
+                timeout: _detectorAckTimeout,
+                readFunc: token => _detectorAdapter.WriteSerialAsync(token),
+                validateFunc: response => response.RxFrame.Length > 0 && response.RxFrame[0] == 0x06,
+                progress: progress,
+                ct: ct).ConfigureAwait(false);
+            results.Add(writeSerialResult);
+            if (!writeSerialResult.IsPassed)
+            {
+                return results;
+            }
+
+            // ========================================
+            // STEP 6: Write QR (if qrValue provided)
+            // ========================================
+            if (!string.IsNullOrWhiteSpace(qrValue))
+            {
+                // Delay 1s để thiết bị xử lý serial trước khi ghi QR
+                progress?.Report("[INFO] Delay 1s de thiet bi xu ly serial truoc khi ghi QR...");
+                await Task.Delay(1000, ct).ConfigureAwait(false);
+                
+                progress?.Report("[STEP] Write_Qr: ghi gia tri QR vao thiet bi, cho ACK trong 2s");
+                var writeQrResult = await ExecuteDetectorReadStepAsync(
+                    stepName: "Write QR",
+                    timeout: _detectorAckTimeout,
+                    readFunc: token => _detectorAdapter.WriteQrAsync(qrValue, token),
+                    validateFunc: response => response.RxFrame.Length > 0 && response.RxFrame[0] == 0x06,
+                    progress: progress,
+                    ct: ct).ConfigureAwait(false);
+                results.Add(writeQrResult);
+
+                if (!writeQrResult.IsPassed)
+                {
+                    return results;
+                }
+            }
+
+            // ========================================
+            // STEP 7: Lora Test
+            // ========================================
+            progress?.Report($"[STEP] Lora Test: gui frame toi DT COM, cho phan hoi {_detectorAckTimeout.TotalSeconds:0.#}s");
+            var loraResult = await ExecuteDetectorReadStepAsync(
+                stepName: "Lora Test",
+                timeout: _detectorAckTimeout,
+                readFunc: token => _detectorAdapter.ReadLoraAsync(token),
+                validateFunc: response => string.Equals(response.Payload, "1.0.H(\u0001)", StringComparison.Ordinal),
+                progress: progress,
+                ct: ct).ConfigureAwait(false);
+            results.Add(loraResult);
+            if (!loraResult.IsPassed)
+            {
+                return results;
+            }
+
+            // ========================================
+            // STEP 8: Lora Read Value
+            // ========================================
+            progress?.Report($"[STEP] Lora Read Value: doc gia tri lora tu DT COM, cho phan hoi {_detectorAckTimeout.TotalSeconds:0.#}s");
+            var loraReadValueResult = await ExecuteDetectorReadStepAsync(
+                stepName: "Lora Read Value",
+                timeout: _detectorAckTimeout,
+                readFunc: token => _detectorAdapter.ReadLoraAsync(token),
+                validateFunc: response => !string.IsNullOrWhiteSpace(response.Payload),
+                progress: progress,
+                ct: ct).ConfigureAwait(false);
+            results.Add(loraReadValueResult);
+
+            // ========================================
+            // STEP 9: UART Off + Calib Off
+            // ========================================
+            progress?.Report("[STEP] UART OFF: gui frame toi G6T, cho ACK 3s");
+            var uartOffCommand = new G6TCommand { CommandId = G6TCommandId.RelayOutput, Data = new byte[] { 0x05, 0x00 } };
+            await ExecuteCommandStepWithRetryAsync(
+                stepName: "UART Off",
+                timeout: _ackTimeout,
+                commandFunc: token => _g6tAdapter.SendCommandAsync(uartOffCommand, token),
+                expectedCommandId: G6TCommandId.RelayOutput,
+                results: results,
+                progress: progress,
+                ct: ct).ConfigureAwait(false);
+
+            progress?.Report("[STEP] Calib Set OFF: gui frame toi G6T, cho ACK 3s");
+            await ExecuteCommandStepWithRetryAsync(
+                stepName: "Calib Set OFF",
+                timeout: _ackTimeout,
+                commandFunc: token => _testOrchestrator.SetCalibPinAsync(false, token),
+                expectedCommandId: G6TCommandId.SetCalibPin,
+                results: results,
+                progress: progress,
+                ct: ct).ConfigureAwait(false);
+
+            return results;
+        }
+        finally
+        {
+            // ========================================
+            // CLEANUP CUOI CUNG: PowerOff, SetCalibPin OFF, UART OFF
+            // ALWAYS executes regardless of PASS/FAIL
+            // ========================================
+            await SendFinalCleanupNoAckAsync(progress, ct).ConfigureAwait(false);
+        }
     }
 
     /// <summary>
@@ -558,7 +808,7 @@ public class ButtonDeviceTestService : IButtonDeviceTestService
             // ========================================
             // Button Test
             // ========================================
-            progress?.Report("[STEP] Button Test: gui activate_the_button toi G6T, delay 2s, roi detect ROI3 do blink 3 lan trong 5s");
+            progress?.Report("[STEP] Button Test: gui activate_the_button toi G6T, delay 2s, roi detect ROI3 do blink 1 lan trong 5s");
             TestStepResult? buttonTestResult = null;
             const int maxAttempts = 2;
             for (var attempt = 1; attempt <= maxAttempts; attempt++)
@@ -814,6 +1064,24 @@ public class ButtonDeviceTestService : IButtonDeviceTestService
                 progress?.Report($"[CLEANUP][FAIL] UART OFF - {ex.Message}");
             }
 
+            // Close WDI OFF with ACK
+            progress?.Report($"[CLEANUP] Gui lenh Close WDI OFF, cho ACK {cleanupTimeout.TotalSeconds}s");
+            try
+            {
+                using var cts = new CancellationTokenSource(cleanupTimeout);
+                var closeWdiOffResult = await _testOrchestrator.SetWdiAsync(false, cts.Token).ConfigureAwait(false);
+                var wdiStatus = closeWdiOffResult.IsSuccess ? "PASS" : "FAIL";
+                progress?.Report($"[CLEANUP][{wdiStatus}] Close WDI OFF - Command={closeWdiOffResult.CommandId}, Status={closeWdiOffResult.Status}");
+            }
+            catch (OperationCanceledException)
+            {
+                progress?.Report($"[CLEANUP][FAIL] Close WDI OFF - timeout {cleanupTimeout.TotalSeconds}s");
+            }
+            catch (Exception ex)
+            {
+                progress?.Report($"[CLEANUP][FAIL] Close WDI OFF - {ex.Message}");
+            }
+
             progress?.Report("[CLEANUP] Da hoan thanh cleanup.");
         }
         catch (Exception ex)
@@ -976,6 +1244,43 @@ public class ButtonDeviceTestService : IButtonDeviceTestService
         return string.Join(" ", data.Select(x => x.ToString("X2")));
     }
 
+    /// <summary>
+    /// Extract hex string từ message format: [TX][COM5] 1F 2F 3F ... hoặc [TX][G6T] 1F 2F 3F ...
+    /// </summary>
+    private static string ExtractHexFromMessage(string message, string marker)
+    {
+        if (string.IsNullOrWhiteSpace(message) || !message.Contains(marker))
+        {
+            return string.Empty;
+        }
+
+        var lines = message.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+        var line = lines.FirstOrDefault(l => l.Contains(marker));
+        
+        if (string.IsNullOrWhiteSpace(line))
+        {
+            return string.Empty;
+        }
+
+        // Format: [TX][COM5] 1F 2F 3F FF ... hoặc [TX][G6T] 1F 2F 3F FF ...
+        // Tìm vị trí của ] thứ hai
+        var firstBracket = line.IndexOf(']');
+        if (firstBracket < 0)
+        {
+            return string.Empty;
+        }
+        
+        var secondBracket = line.IndexOf(']', firstBracket + 1);
+        if (secondBracket < 0)
+        {
+            return string.Empty;
+        }
+
+        // Lấy phần sau ] thứ hai
+        var hex = line.Substring(secondBracket + 1).Trim();
+        return hex;
+    }
+
     private static string FormatDetectorValue(string value)
     {
         if (string.IsNullOrEmpty(value))
@@ -1029,6 +1334,143 @@ public class ButtonDeviceTestService : IButtonDeviceTestService
 
         lines.Add($"[ACK][FAIL] {stepName} - {reason.Trim()}");
         return string.Join(Environment.NewLine, lines);
+    }
+
+    /// <summary>
+    /// Runs WDI Test for Button device.
+    /// Sends Close WDI ON (0x04 01) command and detects 3 LEDs blink 1 time.
+    /// </summary>
+    private async Task<TestStepResult> RunWdiTestAsync(
+        RoiRegion roi1,
+        IReadOnlyList<RoiRegion>? buttonRois,
+        IProgress<string>? progress,
+        CancellationToken ct)
+    {
+        try
+        {
+            // Step 1: Send Close WDI ON command
+            progress?.Report("[STEP] WDI Test - Buoc 1: gui Close WDI ON (0x04 01) toi G6T.");
+            var closeWdiOnResponse = await _testOrchestrator.SetWdiAsync(true, ct).ConfigureAwait(false);
+            
+            var txHex = ToHex(closeWdiOnResponse.TxFrame);
+            var rxHex = ToHex(closeWdiOnResponse.RxFrame);
+            
+            progress?.Report($"[TX][G6T] {txHex}");
+            progress?.Report($"[RX][G6T] {rxHex}");
+            
+            if (!closeWdiOnResponse.IsSuccess)
+            {
+                var message = $"[ACK][FAIL] WDI Test - Close WDI ON fail, Status=0x{(byte)closeWdiOnResponse.Status:X2}";
+                progress?.Report(message);
+                
+                // Ghi log vào file
+                _testLogService?.LogWdiTest(txHex, rxHex, isPassed: false);
+                
+                return new TestStepResult
+                {
+                    StepName = "WDI Test",
+                    IsPassed = false,
+                    Message = message,
+                };
+            }
+            
+            progress?.Report("[INFO] WDI Test - Close WDI ON thanh cong, bat dau detect 3 LED blink.");
+
+            // Step 2: Detect 3 LEDs (Red, Green, Yellow) blink - giống LED Test
+            progress?.Report("[STEP] WDI Test - Buoc 2: detect 3 LED (Red, Green, Yellow) blink 1 lan trong 5s.");
+            progress?.Report("[ROI1][RESET]");
+            
+            // Sử dụng lại logic LED Test để detect blink
+            var ledBlinkResult = await _ledDetectionService.DetectButtonLedColorsAsync(
+                roi1,
+                buttonRois,
+                timeout: TimeSpan.FromSeconds(5),
+                pollDelay: _ledDetectPollDelay,
+                progress: progress,
+                ct: ct).ConfigureAwait(false);
+
+            if (ledBlinkResult.IsPassed)
+            {
+                var message = "[ACK][PASS] WDI Test - Close WDI ON thanh cong va detect 3 LED blink.";
+                progress?.Report(message);
+                
+                // Ghi log vào file - PASS
+                _testLogService?.LogWdiTest(txHex, rxHex, isPassed: true);
+                
+                return new TestStepResult
+                {
+                    StepName = "WDI Test",
+                    IsPassed = true,
+                    Message = $"[TX][G6T] {txHex}{Environment.NewLine}[RX][G6T] {rxHex}{Environment.NewLine}{message}",
+                };
+            }
+            else
+            {
+                var message = $"[ACK][FAIL] WDI Test - {ledBlinkResult.Message}";
+                progress?.Report(message);
+                
+                // Ghi log vào file - FAIL
+                _testLogService?.LogWdiTest(txHex, rxHex, isPassed: false);
+                
+                return new TestStepResult
+                {
+                    StepName = "WDI Test",
+                    IsPassed = false,
+                    Message = $"[TX][G6T] {txHex}{Environment.NewLine}[RX][G6T] {rxHex}{Environment.NewLine}{message}",
+                };
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            var message = ct.IsCancellationRequested
+                ? "[ACK][FAIL] WDI Test - canceled"
+                : "[ACK][FAIL] WDI Test - timeout";
+            progress?.Report(message);
+            return new TestStepResult
+            {
+                StepName = "WDI Test",
+                IsPassed = false,
+                Message = message,
+            };
+        }
+        catch (Exception ex)
+        {
+            var message = $"[ACK][FAIL] WDI Test - exception: {ex.Message}";
+            _logger.LogError(ex, "{Message}", message);
+            progress?.Report(message);
+            return new TestStepResult
+            {
+                StepName = "WDI Test",
+                IsPassed = false,
+                Message = message,
+            };
+        }
+        finally
+        {
+            // Always send Close WDI OFF after test (regardless of pass/fail)
+            try
+            {
+                progress?.Report("[INFO] WDI Test cleanup: gui Close WDI OFF (0x04 00).");
+                await Task.Delay(500, ct).ConfigureAwait(false);
+                
+                var closeWdiOffResponse = await _testOrchestrator.SetWdiAsync(false, ct).ConfigureAwait(false);
+                progress?.Report($"[TX][G6T] {ToHex(closeWdiOffResponse.TxFrame)}");
+                progress?.Report($"[RX][G6T] {ToHex(closeWdiOffResponse.RxFrame)}");
+                
+                if (closeWdiOffResponse.IsSuccess)
+                {
+                    progress?.Report("[INFO] WDI Test cleanup: Close WDI OFF thanh cong.");
+                }
+                else
+                {
+                    progress?.Report($"[WARN] WDI Test cleanup: Close WDI OFF khong thanh cong, Status=0x{(byte)closeWdiOffResponse.Status:X2}");
+                }
+            }
+            catch (Exception ex)
+            {
+                progress?.Report($"[WARN] WDI Test cleanup: Loi khi gui Close WDI OFF: {ex.Message}");
+            }
+        }
     }
 
 }

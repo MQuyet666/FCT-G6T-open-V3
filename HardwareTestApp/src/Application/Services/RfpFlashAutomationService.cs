@@ -213,24 +213,13 @@ public class RfpFlashAutomationService : IRfpFlashAutomationService
                     DateTime.Now);
             }
 
-            progress?.Report($"[RFP-FLASH] Bước 3: Đã bấm Start, đang chờ nạp code... (flash timeout còn lại {_config.FlashTimeout.TotalSeconds:0.#}s)");
+            progress?.Report($"[RFP-FLASH] Bước 3: Đã bấm Start, đang chờ nạp code hoàn tất...");
 
             // ========================================
-            // Step 3b: Wait extra time for Smoke/Heat firmware to boot before LED detect.
-            // This delay also runs under flashTimeoutCts so it shares the FlashTimeout budget.
-            // Button device does not need this extra delay.
+            // Step 3b: LED Detection = Dấu hiệu flash hoàn tất
+            // KHÔNG cần đợi fixed delay, LED sáng = flash xong
             // ========================================
-            if (deviceTypeLower is "smoke" or "heat" && _config.SmokeHeatLedDetectDelay > TimeSpan.Zero)
-            {
-                progress?.Report($"[RFP-FLASH] Chờ {_config.SmokeHeatLedDetectDelay.TotalSeconds:0.#}s sau khi bấm Start trước khi detect LED ({deviceType})...");
-                await Task.Delay(_config.SmokeHeatLedDetectDelay, flashTimeoutCts.Token).ConfigureAwait(false);
-            }
-
-            // ========================================
-            // Step 4: Wait for flash to complete and detect LED.
-            // LedDetectTimeout caps detection time, FlashTimeout caps the whole budget.
-            // ========================================
-            progress?.Report($"[RFP-FLASH] Bắt đầu detect LED (timeout {_config.LedDetectTimeout.TotalSeconds:0.#}s)...");
+            progress?.Report($"[RFP-FLASH] Bắt đầu detect LED (timeout {_config.LedDetectTimeout.TotalSeconds:0}s) - LED sáng = nạp code xong.");
             using var ledTimeoutCts = CancellationTokenSource.CreateLinkedTokenSource(flashTimeoutCts.Token);
             ledTimeoutCts.CancelAfter(_config.LedDetectTimeout);
 

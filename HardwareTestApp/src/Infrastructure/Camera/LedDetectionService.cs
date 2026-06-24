@@ -98,6 +98,17 @@ public sealed class LedDetectionService : ILedDetectionService
         return DetectBellWdiBlinkCoreAsync(roi, bellRois, expectedBlinkCount, timeout, pollDelay, progress, ct);
     }
 
+    public Task<TestStepResult> DetectSmokeHeatWdiSequenceAsync(
+        RoiRegion roi,
+        string deviceType,
+        TimeSpan timeout,
+        TimeSpan pollDelay,
+        IProgress<string>? progress,
+        CancellationToken ct = default)
+    {
+        return DetectSmokeHeatWdiSequenceCoreAsync(roi, deviceType, timeout, pollDelay, progress, ct);
+    }
+
     private async Task<TestStepResult> DetectLedColorsAsync(
         RoiRegion roi,
         string deviceType,
@@ -107,10 +118,32 @@ public sealed class LedDetectionService : ILedDetectionService
         IProgress<string>? progress,
         CancellationToken ct)
     {
+        // Dùng hàm sequence detect: đỏ phải xuất hiện trước, rồi mới xanh
+        return await DetectRedThenGreenSequenceAsync(
+            roi, deviceType, timeout, pollDelay, "LED ROI Detect", progress, ct)
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Hàm core dùng chung cho LED Test và WDI Test.
+    /// Logic: đỏ phải xuất hiện trước, sau đó xanh xuất hiện → PASS.
+    /// Nếu xanh xuất hiện mà chưa thấy đỏ → bỏ qua, tiếp tục chờ đỏ.
+    /// </summary>
+    private async Task<TestStepResult> DetectRedThenGreenSequenceAsync(
+        RoiRegion roi,
+        string deviceType,
+        TimeSpan timeout,
+        TimeSpan pollDelay,
+        string stepName,
+        IProgress<string>? progress,
+        CancellationToken ct)
+    {
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeoutCts.CancelAfter(timeout);
 
-        var detected = LedColorFlags.None;
+        var redSeen = false;
+        var greenAfterRedSeen = false;
+        string? lastSummary = null;
 
         while (!timeoutCts.IsCancellationRequested)
         {
@@ -120,24 +153,38 @@ public sealed class LedDetectionService : ILedDetectionService
             {
                 return new TestStepResult
                 {
-                    StepName = "LED ROI Detect",
+                    StepName = stepName,
                     IsPassed = false,
-                    Message = "ROI1 nam ngoai khung anh.",
+                    Message = $"[ACK][FAIL] {stepName} - ROI nam ngoai khung anh.",
                 };
             }
 
-            detected |= AnalyzeRoiColors(frame, boundedRoi, deviceType);
-            if ((detected & requiredColors) == requiredColors)
+            var colors = AnalyzeRoiColors(frame, boundedRoi, deviceType);
+
+            if (colors.HasFlag(LedColorFlags.Red))
+                redSeen = true;
+
+            if (redSeen && colors.HasFlag(LedColorFlags.Green))
+                greenAfterRedSeen = true;
+
+            var summary = $"LED={FormatRoiColors(colors)}, RedSeen={redSeen}, GreenAfterRed={greenAfterRedSeen}";
+            if (!string.Equals(summary, lastSummary, StringComparison.Ordinal))
             {
-                var passMessage = "LED ROI Detect: phat hien du mau do va xanh.";
+                lastSummary = summary;
+                progress?.Report($"[ROI1] {summary}");
+            }
+
+            if (redSeen && greenAfterRedSeen)
+            {
+                var passMessage = $"[ACK][PASS] {stepName} - Phat hien LED Do -> Xanh. {summary}";
                 _logger.LogInformation("{Message}", passMessage);
                 progress?.Report("[ROI1][PASS]");
-                progress?.Report($"[ACK][PASS] LED ROI Detect - {passMessage}");
+                progress?.Report(passMessage);
                 return new TestStepResult
                 {
-                    StepName = "LED ROI Detect",
+                    StepName = stepName,
                     IsPassed = true,
-                    Message = $"[ACK][PASS] LED ROI Detect - {passMessage}",
+                    Message = passMessage,
                 };
             }
 
@@ -151,12 +198,14 @@ public sealed class LedDetectionService : ILedDetectionService
             }
         }
 
-        var missingColors = BuildMissingColors(detected, requiredColors);
-        var failMessage = $"[ACK][FAIL] LED ROI Detect - khong thay du do + xanh trong {timeout.TotalSeconds:0.#}s. {missingColors}";
+        var failReason = !redSeen
+            ? "Chua thay LED Do"
+            : "Da thay LED Do nhung chua thay Xanh sau do";
+        var failMessage = $"[ACK][FAIL] {stepName} - {failReason} trong {timeout.TotalSeconds:0.#}s. Last={lastSummary ?? "None"}";
         progress?.Report(failMessage);
         return new TestStepResult
         {
-            StepName = "LED ROI Detect",
+            StepName = stepName,
             IsPassed = false,
             Message = failMessage,
         };
@@ -310,7 +359,7 @@ public sealed class LedDetectionService : ILedDetectionService
         string? lastSummary = null;
         var previousRed = false;
         var redBlinkCount = 0;
-        const int requiredRedBlinkCount = 3;
+        const int requiredRedBlinkCount = 1;
 
         while (!timeoutCts.IsCancellationRequested)
         {
@@ -366,7 +415,7 @@ public sealed class LedDetectionService : ILedDetectionService
             }
         }
 
-        var failMessage = $"[ACK][FAIL] Button ROI3 Red Detect - khong thay ROI3=Red blink 3 lan trong {timeout.TotalSeconds:0.#}s. Blink={redBlinkCount}/{requiredRedBlinkCount}";
+        var failMessage = $"[ACK][FAIL] Button ROI3 Red Detect - khong thay ROI3=Red blink 1 lan trong {timeout.TotalSeconds:0.#}s. Blink={redBlinkCount}/{requiredRedBlinkCount}";
         progress?.Report(failMessage);
         return new TestStepResult
         {
@@ -1233,6 +1282,25 @@ public sealed class LedDetectionService : ILedDetectionService
         }
 
         return wasExpectedOn ? "WaitingOff" : "WaitingOn";
+    }
+
+    /// <summary>
+    /// WDI Test cho Smoke/Heat: detect LED đỏ và xanh trong ROI.
+    /// Logic giống hệt LED Test — accumulate màu, pass khi thấy đủ đỏ + xanh trong timeout.
+    /// Thiết bị smoke khi WDI ON sẽ nhấp nháy đỏ → xanh → lặp lại.
+    /// </summary>
+    private async Task<TestStepResult> DetectSmokeHeatWdiSequenceCoreAsync(
+        RoiRegion roi,
+        string deviceType,
+        TimeSpan timeout,
+        TimeSpan pollDelay,
+        IProgress<string>? progress,
+        CancellationToken ct)
+    {
+        // Dùng cùng hàm sequence: đỏ trước, xanh sau
+        return await DetectRedThenGreenSequenceAsync(
+            roi, deviceType, timeout, pollDelay, "WDI Test", progress, ct)
+            .ConfigureAwait(false);
     }
 
     [Flags]

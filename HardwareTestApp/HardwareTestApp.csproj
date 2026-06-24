@@ -65,6 +65,10 @@
     <None Include="config\button-test-cases.json">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
+    <None Include="certs\**\*">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <Link>certs\%(RecursiveDir)%(Filename)%(Extension)</Link>
+    </None>
     <None Include="src\HAL\sdk1\DVPCamera64.dll">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>

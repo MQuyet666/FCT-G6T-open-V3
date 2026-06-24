@@ -16,36 +16,6 @@
     "teardown": []
   },
   {
-    "id": "TC_BELL_02",
-    "name": "Buzzer Test",
-    "deviceType": "BELL",
-    "steps": [
-      {
-        "order": 1,
-        "description": "Step 1: G6T ButtonBell2 ON (0x08 02 01), cho ACK 3s, delay 3s",
-        "command": "G6T_BUTTON_BELL2_ON",
-        "expectedLed": "",
-        "timeout": 3000,
-        "maxRetry": 5
-      },
-      {
-        "order": 2,
-        "description": "Step 2+3: Song song gui RS485 buzzer_self_test (0x11) + G6T ReadSensorSignal (0x0A), cho response 5s",
-        "command": "RS485_BUZZER_SELF_TEST_NO_ACK; G6T_READ_SENSOR_SIGNAL",
-        "expectedLed": "",
-        "timeout": 5000,
-        "maxRetry": 5
-      }
-    ],
-    "teardown": [
-      {
-        "order": 1,
-        "description": "ButtonBell2 OFF (0x08 02 00) cleanup",
-        "command": "G6T_BUTTON_BELL2_OFF"
-      }
-    ]
-  },
-  {
     "id": "TC_BELL_03",
     "name": "NTC Test",
     "deviceType": "BELL",
@@ -79,83 +49,79 @@
   },
   {
     "id": "TC_BELL_05",
-    "name": "Button 1",
+    "name": "Button Test",
     "deviceType": "BELL",
     "steps": [
       {
         "order": 1,
-        "description": "G6T ButtonBell1 + RS485 button_idle 0x13",
-        "command": "G6T_BUTTON_BELL1; RS485_RUN_SINGLE_TEST 0x13",
+        "description": "Step 1: RS485 button_idle 0x13 - kiem tra nut KHONG bi ket (PASS neu khong ket)",
+        "command": "RS485_BUTTON_IDLE_CHECK_NOT_STUCK",
         "expectedLed": "",
         "timeout": 3000,
-        "maxRetry": 1
+        "maxRetry": 0
+      },
+      {
+        "order": 2,
+        "description": "Step 2: G6T ButtonBell1/2/3 ON (tuan tu, cho ACK 0.5s moi lenh - NHANH)",
+        "command": "G6T_BUTTON_BELL1_ON; DELAY_500MS; G6T_BUTTON_BELL2_ON; DELAY_500MS; G6T_BUTTON_BELL3_ON",
+        "expectedLed": "",
+        "timeout": 3000,
+        "maxRetry": 0
+      },
+      {
+        "order": 3,
+        "description": "Step 3: RS485 button_idle 0x13 - kiem tra nut BI KET (PASS neu bi ket)",
+        "command": "RS485_BUTTON_IDLE_CHECK_STUCK",
+        "expectedLed": "",
+        "timeout": 3000,
+        "maxRetry": 0
       }
     ],
-    "teardown": []
-  },
-  {
-    "id": "TC_BELL_06",
-    "name": "Button 2",
-    "deviceType": "BELL",
-    "steps": [
+    "teardown": [
       {
         "order": 1,
-        "description": "G6T ButtonBell2 + RS485 button_idle 0x13",
-        "command": "G6T_BUTTON_BELL2; RS485_RUN_SINGLE_TEST 0x13",
-        "expectedLed": "",
-        "timeout": 3000,
-        "maxRetry": 1
+        "description": "ButtonBell1/2/3 OFF cleanup",
+        "command": "G6T_BUTTON_BELL1_OFF; G6T_BUTTON_BELL2_OFF; G6T_BUTTON_BELL3_OFF"
       }
-    ],
-    "teardown": []
-  },
-  {
-    "id": "TC_BELL_07",
-    "name": "Button 3",
-    "deviceType": "BELL",
-    "steps": [
-      {
-        "order": 1,
-        "description": "G6T ButtonBell3 + RS485 button_idle 0x13",
-        "command": "G6T_BUTTON_BELL3; RS485_RUN_SINGLE_TEST 0x13",
-        "expectedLed": "",
-        "timeout": 3000,
-        "maxRetry": 1
-      }
-    ],
-    "teardown": []
+    ]
   },
   {
     "id": "TC_BELL_08",
-    "name": "Relay1 Test",
+    "name": "Relay Test",
     "deviceType": "BELL",
     "steps": [
       {
         "order": 1,
-        "description": "RS485 relay_on 0x16, then G6T Read Input1 Status must be active",
-        "command": "RS485_RUN_SINGLE_TEST 0x16; G6T_READ_INPUT1_STATUS",
+        "description": "Step 1: Check Relay IDLE - Read Input2/3 (expect HIGH = 0x01)",
+        "command": "G6T_READ_INPUT2_EXPECT_HIGH; G6T_READ_INPUT3_EXPECT_HIGH",
+        "expectedLed": "",
+        "timeout": 2000,
+        "maxRetry": 0
+      },
+      {
+        "order": 2,
+        "description": "Step 2: RS485 relay_on 0x16",
+        "command": "RS485_RELAY_ON",
         "expectedLed": "",
         "timeout": 3000,
         "maxRetry": 0
+      },
+      {
+        "order": 3,
+        "description": "Step 3: Check Relay ACTIVE - Read Input2/3 (expect LOW = 0x00)",
+        "command": "G6T_READ_INPUT2_EXPECT_LOW; G6T_READ_INPUT3_EXPECT_LOW",
+        "expectedLed": "",
+        "timeout": 2000,
+        "maxRetry": 0
       }
     ],
-    "teardown": []
-  },
-  {
-    "id": "TC_BELL_09",
-    "name": "Relay2 Test",
-    "deviceType": "BELL",
-    "steps": [
+    "teardown": [
       {
         "order": 1,
-        "description": "RS485 relay_on 0x16, then G6T Read Input2 Status must be active",
-        "command": "RS485_RUN_SINGLE_TEST 0x16; G6T_READ_INPUT2_STATUS",
-        "expectedLed": "",
-        "timeout": 3000,
-        "maxRetry": 0
+        "description": "RS485 relay_off 0x17 cleanup",
+        "command": "RS485_RELAY_OFF"
       }
-    ],
-    "teardown": []
+    ]
   },
   {
     "id": "TC_BELL_10",

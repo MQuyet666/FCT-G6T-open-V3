@@ -87,6 +87,14 @@ public class RfpAutomationConfig
     public TimeSpan SmokeHeatLedDetectDelay { get; set; } = TimeSpan.FromSeconds(30);
 
     /// <summary>
+    /// Fixed delay (seconds) to wait for RFP flash operation to complete after pressing Start.
+    /// This is the time RFP takes to erase, program, and verify the firmware.
+    /// Default: 25 seconds. Adjust based on your firmware size and flash speed.
+    /// Typical range: 15-30 seconds for small to medium firmware.
+    /// </summary>
+    public TimeSpan RfpFlashWaitTime { get; set; } = TimeSpan.FromSeconds(25);
+
+    /// <summary>
     /// Gets the RFP project file path for the specified device type.
     /// Smoke/Heat fallback to ButtonRpjFilePath when their dedicated path is empty,
     /// so all three device types share the same .rpj file by default.

@@ -20,7 +20,8 @@ public class HeatDeviceTestService : SmokeDeviceTestService, IHeatDeviceTestServ
         TimeSpan detectorAckTimeout,
         TimeSpan ledDetectTimeout,
         TimeSpan buttonTestTimeout,
-        TimeSpan ledDetectPollDelay)
+        TimeSpan ledDetectPollDelay,
+        ITestLogService? testLogService = null)
         : base(
             testOrchestrator,
             g6tAdapter,
@@ -34,7 +35,8 @@ public class HeatDeviceTestService : SmokeDeviceTestService, IHeatDeviceTestServ
             detectorAckTimeout,
             ledDetectTimeout,
             buttonTestTimeout,
-            ledDetectPollDelay)
+            ledDetectPollDelay,
+            testLogService)
     {
     }
 

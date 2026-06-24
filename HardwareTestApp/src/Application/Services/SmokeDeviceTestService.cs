@@ -28,6 +28,7 @@ public class SmokeDeviceTestService : ISmokeDeviceTestService
     private readonly ICameraPreviewAppService _cameraPreview;
     private readonly ILedDetectionService _ledDetectionService;
     private readonly ILogger<SmokeDeviceTestService> _logger;
+    private readonly ITestLogService? _testLogService;
 
     public SmokeDeviceTestService(
         TestOrchestrator testOrchestrator,
@@ -42,7 +43,8 @@ public class SmokeDeviceTestService : ISmokeDeviceTestService
         TimeSpan detectorAckTimeout,
         TimeSpan ledDetectTimeout,
         TimeSpan buttonTestTimeout,
-        TimeSpan ledDetectPollDelay)
+        TimeSpan ledDetectPollDelay,
+        ITestLogService? testLogService = null)
     {
         _testOrchestrator = testOrchestrator;
         _g6tAdapter = g6tAdapter;
@@ -57,6 +59,7 @@ public class SmokeDeviceTestService : ISmokeDeviceTestService
         _ledDetectTimeout = ledDetectTimeout;
         _buttonTestTimeout = buttonTestTimeout;
         _ledDetectPollDelay = ledDetectPollDelay;
+        _testLogService = testLogService;
     }
 
     // Helper to avoid bringing Presentation types into Application layer
@@ -129,6 +132,9 @@ public class SmokeDeviceTestService : ISmokeDeviceTestService
         {
             throw new InvalidOperationException($"G6T COM trùng với DT COM ({g6tComPort}). Hãy chọn cổng khác.");
         }
+        
+        // Bắt đầu test session và ghi log vào file
+        _testLogService?.StartTestSession(deviceType, qrValue ?? "");
 
         if (!_g6tAdapter.IsConnected)
         {
@@ -189,11 +195,13 @@ public class SmokeDeviceTestService : ISmokeDeviceTestService
             return results;
         }
 
-        progress?.Report("[STEP] LED Test PASS: cho 1s de thiet bi on dinh truoc khi chay Lora/Read Value.");
-        await Task.Delay(TimeSpan.FromSeconds(1), ct).ConfigureAwait(false);
+        // ⚡ OPTIMIZED: Giảm delay từ 1s → 200ms (thiết bị đã ổn định sau LED detect)
+        progress?.Report("[STEP] LED Test PASS: cho 200ms de thiet bi on dinh truoc khi chay UART/Calib.");
+        await Task.Delay(TimeSpan.FromMilliseconds(200), ct).ConfigureAwait(false);
 
-        // After LED Test PASS, send UART_On frame to G6T (RelayOutput 0x08, data {0x05,0x01})
+        // UART_On và Calib_Set_ON: gửi tuần tự để tránh xung đột serial port
         progress?.Report("[STEP] UART_On: gửi frame tới G6T, chờ ACK 3s");
+        
         var uartOnCmd = new G6TCommand { CommandId = G6TCommandId.RelayOutput, Data = new byte[] { 0x05, 0x01 } };
         var uartOnResult = await ExecuteCommandStepWithRetryAsync(
             stepName: "UART On",
@@ -203,13 +211,11 @@ public class SmokeDeviceTestService : ISmokeDeviceTestService
             results: results,
             progress: progress,
             ct: ct).ConfigureAwait(false);
-        if (!uartOnResult.IsPassed)
-        {
-            // Log failure but continue with detector reads
-            progress?.Report("[ACK][FAIL] UART On - không ảnh hưởng tới bước đọc giá trị.");
-        }
-        // After UART_On, set Calib Pin ON on G6T, then proceed to DT COM reads
-        progress?.Report("[STEP] Calib Set ON: gửi frame tới G6T, chờ ACK 3s");
+
+        // Delay ngắn giữa 2 command để G6T xử lý xong
+        await Task.Delay(TimeSpan.FromMilliseconds(100), ct).ConfigureAwait(false);
+
+        progress?.Report("[STEP] Calib_On: gửi frame tới G6T, chờ ACK 3s");
         var calibSetOnResult = await ExecuteCommandStepWithRetryAsync(
             stepName: "Calib Set ON",
             timeout: _ackTimeout,
@@ -219,6 +225,10 @@ public class SmokeDeviceTestService : ISmokeDeviceTestService
             progress: progress,
             ct: ct).ConfigureAwait(false);
 
+        if (!uartOnResult.IsPassed)
+        {
+            progress?.Report("[ACK][FAIL] UART On - không ảnh hưởng tới bước đọc giá trị.");
+        }
         if (!calibSetOnResult.IsPassed)
         {
             progress?.Report("[ACK][WARN] Calib Set ON thất bại - tiếp tục chu trình nhưng kiểm tra thiết bị.");
@@ -250,8 +260,9 @@ public class SmokeDeviceTestService : ISmokeDeviceTestService
             progress?.Report($"[STEP] DT COM đã kết nối: {_detectorAdapter.ConnectedComPort}");
         }
 
-        progress?.Report("[STEP] Write_seri: cho 1s truoc khi ghi serial mac dinh vao thiet bi.");
-        await Task.Delay(TimeSpan.FromSeconds(1), ct).ConfigureAwait(false);
+        // ⚡ OPTIMIZED: Giảm delay từ 1s → 300ms (DT COM đã kết nối)
+        progress?.Report("[STEP] Write_seri: cho 300ms truoc khi ghi serial mac dinh vao thiet bi.");
+        await Task.Delay(TimeSpan.FromMilliseconds(300), ct).ConfigureAwait(false);
 
         progress?.Report("[STEP] Write_seri: ghi serial mac dinh vao thiet bi, cho ACK 0x06/0x15 trong 2s");
         var writeSerialResult = await ExecuteDetectorReadStepAsync(
@@ -334,14 +345,46 @@ public class SmokeDeviceTestService : ISmokeDeviceTestService
 
         await TurnOffUartAndCalibBeforeButtonAsync(results, progress, ct).ConfigureAwait(false);
 
-        progress?.Report("[STEP] Da tat UART/Calib: cho 1s de thiet bi on dinh truoc khi chay Button Test.");
-        await Task.Delay(TimeSpan.FromSeconds(1), ct).ConfigureAwait(false);
+        // ⚡ OPTIMIZED: Giảm delay từ 1s → 200ms (đã tắt UART/Calib)
+        progress?.Report("[STEP] Da tat UART/Calib: cho 200ms de thiet bi on dinh truoc khi chay Button Test.");
+        await Task.Delay(TimeSpan.FromMilliseconds(200), ct).ConfigureAwait(false);
 
         var buttonTestResult = await RunButtonTestWithRetryAsync(results, progress, ct).ConfigureAwait(false);
         if (!buttonTestResult.IsPassed)
         {
             progress?.Report("[STEP] Button Test FAIL.");
         }
+
+        // ========================================
+        // WDI TEST (sau Button Test)
+        // ========================================
+        // ⚡ OPTIMIZED: Giảm delay từ 1s → 200ms (sau Button Test)
+        progress?.Report("[STEP] Da hoan thanh Button Test. Cho 200ms truoc khi chay WDI Test.");
+        await Task.Delay(TimeSpan.FromMilliseconds(200), ct).ConfigureAwait(false);
+
+        progress?.Report("[STEP] WDI Test: gui Close WDI On, cho ACK 3s, sau do detect LED sequence (Do -> Xanh).");
+        var wdiTestResult = await RunWdiTestAsync(roi1, deviceType, progress, ct).ConfigureAwait(false);
+        results.Add(wdiTestResult);
+
+        if (!wdiTestResult.IsPassed)
+        {
+            progress?.Report("[STEP] WDI Test FAIL.");
+        }
+        else
+        {
+            progress?.Report("[STEP] WDI Test PASS.");
+        }
+
+        // Turn off WDI after test
+        progress?.Report("[STEP] WDI Test: gui Close WDI Off");
+        var closeWdiOffResult = await ExecuteCommandStepWithRetryAsync(
+            stepName: "Close WDI Off",
+            timeout: _ackTimeout,
+            commandFunc: token => _testOrchestrator.SetWdiAsync(false, token),
+            expectedCommandId: G6TCommandId.CloseWdi,
+            results: results,
+            progress: progress,
+            ct: ct).ConfigureAwait(false);
 
             return results;
         }
@@ -412,13 +455,16 @@ public class SmokeDeviceTestService : ISmokeDeviceTestService
         IProgress<string>? progress,
         CancellationToken ct)
     {
+        // UART_Off và Calib_Off: gửi tuần tự để tránh xung đột serial port
         progress?.Report("[STEP] UART_OFF: gửi frame tới G6T, chờ ACK 3s");
+        
         var uartOffCommand = new G6TCommand
         {
             CommandId = G6TCommandId.RelayOutput,
             Data = new byte[] { 0x05, 0x00 },
         };
-        await ExecuteCommandStepWithRetryAsync(
+        
+        var uartOffResult = await ExecuteCommandStepWithRetryAsync(
             stepName: "UART Off",
             timeout: _ackTimeout,
             commandFunc: token => _g6tAdapter.SendCommandAsync(uartOffCommand, token),
@@ -427,8 +473,11 @@ public class SmokeDeviceTestService : ISmokeDeviceTestService
             progress: progress,
             ct: ct).ConfigureAwait(false);
 
-        progress?.Report("[STEP] Calib Set OFF: gửi frame tới G6T, chờ ACK 3s");
-        await ExecuteCommandStepWithRetryAsync(
+        // Delay ngắn giữa 2 command
+        await Task.Delay(TimeSpan.FromMilliseconds(100), ct).ConfigureAwait(false);
+
+        progress?.Report("[STEP] Calib_OFF: gửi frame tới G6T, chờ ACK 3s");
+        var calibOffResult = await ExecuteCommandStepWithRetryAsync(
             stepName: "Calib Set OFF",
             timeout: _ackTimeout,
             commandFunc: token => _testOrchestrator.SetCalibPinAsync(false, token),
@@ -436,6 +485,281 @@ public class SmokeDeviceTestService : ISmokeDeviceTestService
             results: results,
             progress: progress,
             ct: ct).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
+    public async Task<IReadOnlyList<TestStepResult>> RunAfterRfpFlashAsync(
+        string g6tComPort,
+        string detectorComPort,
+        RoiRegion roi1,
+        string deviceType,
+        IReadOnlyList<RoiRegion>? buttonRois = null,
+        IProgress<string>? progress = null,
+        CancellationToken ct = default,
+        string? qrValue = null)
+    {
+        // This is IDENTICAL to RunStartSequenceAsync but skips LED Test (step 1)
+        // because LED Test was already completed during RFP flash.
+        
+        if (string.IsNullOrWhiteSpace(g6tComPort))
+        {
+            throw new ArgumentException("Chưa chọn G6T COM.", nameof(g6tComPort));
+        }
+
+        if (string.IsNullOrWhiteSpace(detectorComPort))
+        {
+            throw new ArgumentException("Chưa chọn DT COM.", nameof(detectorComPort));
+        }
+
+        if (string.Equals(g6tComPort, detectorComPort, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException($"G6T COM trùng với DT COM ({g6tComPort}). Hãy chọn cổng khác.");
+        }
+
+        if (!_g6tAdapter.IsConnected)
+        {
+            await _g6tAdapter.ConnectAsync(g6tComPort, _g6tBaudRate, ct).ConfigureAwait(false);
+            progress?.Report($"[STEP] Kết nối G6T COM: {g6tComPort}");
+        }
+
+        if (!_cameraPreview.IsRunning)
+        {
+            _cameraPreview.StartPreview();
+            progress?.Report("[STEP] Bật camera preview");
+        }
+
+        var results = new List<TestStepResult>();
+
+        try
+        {
+            // ========================================
+            // SKIP STEP 1: Power ON + LED Test (already done by RFP flash)
+            // ========================================
+            progress?.Report("[STEP] Bỏ qua LED Test - đã hoàn thành qua RFP flash.");
+            // ⚡ OPTIMIZED: Giảm delay từ 1s → 200ms
+            progress?.Report("[STEP] Cho 200ms de thiet bi on dinh truoc khi chay UART/Calib.");
+            await Task.Delay(TimeSpan.FromMilliseconds(200), ct).ConfigureAwait(false);
+
+            // ========================================
+            // STEP 2-3: UART On + Calib Set ON (tuần tự)
+            // ========================================
+            progress?.Report("[STEP] UART_On: gửi frame tới G6T, chờ ACK 3s");
+            
+            var uartOnCmd = new G6TCommand { CommandId = G6TCommandId.RelayOutput, Data = new byte[] { 0x05, 0x01 } };
+            var uartOnResult = await ExecuteCommandStepWithRetryAsync(
+                stepName: "UART On",
+                timeout: _ackTimeout,
+                commandFunc: token => _g6tAdapter.SendCommandAsync(uartOnCmd, token),
+                expectedCommandId: G6TCommandId.RelayOutput,
+                results: results,
+                progress: progress,
+                ct: ct).ConfigureAwait(false);
+
+            // Delay ngắn giữa 2 command
+            await Task.Delay(TimeSpan.FromMilliseconds(100), ct).ConfigureAwait(false);
+
+            progress?.Report("[STEP] Calib_On: gửi frame tới G6T, chờ ACK 3s");
+            var calibSetOnResult = await ExecuteCommandStepWithRetryAsync(
+                stepName: "Calib Set ON",
+                timeout: _ackTimeout,
+                commandFunc: token => _testOrchestrator.SetCalibPinAsync(true, token),
+                expectedCommandId: G6TCommandId.SetCalibPin,
+                results: results,
+                progress: progress,
+                ct: ct).ConfigureAwait(false);
+
+            if (!uartOnResult.IsPassed)
+            {
+                progress?.Report("[ACK][FAIL] UART On - không ảnh hưởng tới bước đọc giá trị.");
+            }
+            if (!calibSetOnResult.IsPassed)
+            {
+                progress?.Report("[ACK][WARN] Calib Set ON thất bại - tiếp tục chu trình nhưng kiểm tra thiết bị.");
+            }
+
+            // ========================================
+            // STEP 4: DT COM Connect
+            // ========================================
+            progress?.Report("[STEP] DT COM: bắt đầu đọc giá trị LoRa, nhiệt và khói.");
+            if (!_detectorAdapter.IsConnected)
+            {
+                try
+                {
+                    await _detectorAdapter.ConnectAsync(detectorComPort, _detectorBaudRate, ct).ConfigureAwait(false);
+                    progress?.Report($"[STEP] Kết nối DT COM: {detectorComPort}");
+                }
+                catch (Exception ex) when (ex is InvalidOperationException or HardwareException or UnauthorizedAccessException or IOException)
+                {
+                    var message = $"[ACK][FAIL] DT COM - Khong mo duoc {detectorComPort}: {ex.Message}";
+                    progress?.Report(message);
+                    results.Add(new TestStepResult
+                    {
+                        StepName = "DT COM",
+                        IsPassed = false,
+                        Message = message,
+                    });
+                    return results;
+                }
+            }
+            else
+            {
+                progress?.Report($"[STEP] DT COM đã kết nối: {_detectorAdapter.ConnectedComPort}");
+            }
+
+            // ========================================
+            // STEP 5: Write Serial (if default serial is needed)
+            // ========================================
+            // ⚡ OPTIMIZED: Giảm delay từ 1s → 300ms
+            progress?.Report("[STEP] Write_seri: cho 300ms truoc khi ghi serial mac dinh vao thiet bi.");
+            await Task.Delay(TimeSpan.FromMilliseconds(300), ct).ConfigureAwait(false);
+
+            progress?.Report("[STEP] Write_seri: ghi serial mac dinh vao thiet bi, cho ACK 0x06/0x15 trong 2s");
+            var writeSerialResult = await ExecuteDetectorReadStepAsync(
+                stepName: "Write Seri",
+                timeout: _detectorAckTimeout,
+                readFunc: token => _detectorAdapter.WriteSerialAsync(token),
+                validateFunc: response => response.RxFrame.Length > 0 && response.RxFrame[0] == 0x06,
+                progress: progress,
+                ct: ct).ConfigureAwait(false);
+            results.Add(writeSerialResult);
+            if (!writeSerialResult.IsPassed)
+            {
+                await TurnOffUartAndCalibBeforeButtonAsync(results, progress, ct).ConfigureAwait(false);
+                return results;
+            }
+
+            // ========================================
+            // STEP 6: Write QR (if qrValue provided)
+            // ========================================
+            if (!string.IsNullOrWhiteSpace(qrValue))
+            {
+                progress?.Report("[STEP] Write_Qr: ghi gia tri QR vao thiet bi, cho ACK 0x06/0x15 trong 2s");
+                var writeQrResult = await ExecuteDetectorReadStepAsync(
+                    stepName: "Write QR",
+                    timeout: _detectorAckTimeout,
+                    readFunc: token => _detectorAdapter.WriteQrAsync(qrValue, token),
+                    validateFunc: response => response.RxFrame.Length > 0 && response.RxFrame[0] == 0x06,
+                    progress: progress,
+                    ct: ct).ConfigureAwait(false);
+                results.Add(writeQrResult);
+
+                if (!writeQrResult.IsPassed && IsDetectorNak(writeQrResult))
+                {
+                    progress?.Report("[INFO] Write QR - received NAK 0x15, retry attempt 2");
+                    writeQrResult = await ExecuteDetectorReadStepAsync(
+                        stepName: "Write QR",
+                        timeout: _detectorAckTimeout,
+                        readFunc: token => _detectorAdapter.WriteQrAsync(qrValue, token),
+                        validateFunc: response => response.RxFrame.Length > 0 && response.RxFrame[0] == 0x06,
+                        progress: progress,
+                        ct: ct).ConfigureAwait(false);
+                    results.Add(writeQrResult);
+                }
+
+                if (!writeQrResult.IsPassed)
+                {
+                    await TurnOffUartAndCalibBeforeButtonAsync(results, progress, ct).ConfigureAwait(false);
+                    return results;
+                }
+            }
+
+            // ========================================
+            // STEP 7: Lora Test
+            // ========================================
+            var loraLabel = string.Equals(deviceType, "smoke", StringComparison.OrdinalIgnoreCase)
+                ? "đầu báo khói"
+                : "đầu báo nhiệt";
+            progress?.Report($"[STEP] Lora Test: gửi frame tới {loraLabel}, chờ ACK 3s");
+            var loraResult = await ExecuteDetectorReadStepAsync(
+                stepName: "Lora Test",
+                timeout: _detectorAckTimeout,
+                readFunc: token => _detectorAdapter.ReadLoraAsync(token),
+                validateFunc: response => string.Equals(response.Payload, "1.0.H(\u0001)", StringComparison.Ordinal),
+                progress: progress,
+                ct: ct).ConfigureAwait(false);
+            results.Add(loraResult);
+            if (!loraResult.IsPassed)
+            {
+                await TurnOffUartAndCalibBeforeButtonAsync(results, progress, ct).ConfigureAwait(false);
+                return results;
+            }
+
+            // ========================================
+            // STEP 8: Read Value Test
+            // ========================================
+            var readValueResult = await ExecuteDetectorReadStepAsync(
+                stepName: "Read Value Test",
+                timeout: _detectorAckTimeout,
+                readFunc: token => ReadDetectorValueAsync(deviceType, token),
+                validateFunc: response => ValidateDetectorValueResponse(deviceType, response),
+                progress: progress,
+                ct: ct).ConfigureAwait(false);
+            results.Add(readValueResult);
+            if (!readValueResult.IsPassed)
+            {
+                await TurnOffUartAndCalibBeforeButtonAsync(results, progress, ct).ConfigureAwait(false);
+                return results;
+            }
+
+            // ========================================
+            // STEP 9: Turn off UART and Calib before Button Test
+            // ========================================
+            await TurnOffUartAndCalibBeforeButtonAsync(results, progress, ct).ConfigureAwait(false);
+
+            // ⚡ OPTIMIZED: Giảm delay từ 1s → 200ms
+            progress?.Report("[STEP] Da tat UART/Calib: cho 200ms de thiet bi on dinh truoc khi chay Button Test.");
+            await Task.Delay(TimeSpan.FromMilliseconds(200), ct).ConfigureAwait(false);
+
+            // ========================================
+            // STEP 10: Button Test
+            // ========================================
+            var buttonTestResult = await RunButtonTestWithRetryAsync(results, progress, ct).ConfigureAwait(false);
+            if (!buttonTestResult.IsPassed)
+            {
+                progress?.Report("[STEP] Button Test FAIL.");
+            }
+
+            // ========================================
+            // STEP 11: WDI Test
+            // ========================================
+            // ⚡ OPTIMIZED: Giảm delay từ 1s → 200ms
+            progress?.Report("[STEP] Da hoan thanh Button Test. Cho 200ms truoc khi chay WDI Test.");
+            await Task.Delay(TimeSpan.FromMilliseconds(200), ct).ConfigureAwait(false);
+
+            progress?.Report("[STEP] WDI Test: gui Close WDI On, cho ACK 3s, sau do detect LED sequence (Do -> Xanh).");
+            var wdiTestResult = await RunWdiTestAsync(roi1, deviceType, progress, ct).ConfigureAwait(false);
+            results.Add(wdiTestResult);
+
+            if (!wdiTestResult.IsPassed)
+            {
+                progress?.Report("[STEP] WDI Test FAIL.");
+            }
+            else
+            {
+                progress?.Report("[STEP] WDI Test PASS.");
+            }
+
+            // Turn off WDI after test
+            progress?.Report("[STEP] WDI Test: gui Close WDI Off");
+            var closeWdiOffResult = await ExecuteCommandStepWithRetryAsync(
+                stepName: "Close WDI Off",
+                timeout: _ackTimeout,
+                commandFunc: token => _testOrchestrator.SetWdiAsync(false, token),
+                expectedCommandId: G6TCommandId.CloseWdi,
+                results: results,
+                progress: progress,
+                ct: ct).ConfigureAwait(false);
+
+            return results;
+        }
+        finally
+        {
+            // ========================================
+            // CLEANUP CUOI CUNG: PowerOff, SetCalibPin OFF, UART OFF
+            // ALWAYS executes regardless of PASS/FAIL
+            // ========================================
+            await SendFinalCleanupNoAckAsync(progress, ct).ConfigureAwait(false);
+        }
     }
 
     /// <inheritdoc/>
@@ -665,6 +989,105 @@ public class SmokeDeviceTestService : ISmokeDeviceTestService
         }
     }
 
+    /// <summary>
+    /// WDI Test cho Smoke/Heat: Gửi Close WDI On, chờ ACK, sau đó detect LED sequence (đỏ -> xanh).
+    /// </summary>
+    public async Task<TestStepResult> RunWdiTestAsync(
+        RoiRegion roi,
+        string deviceType,
+        IProgress<string>? progress = null,
+        CancellationToken ct = default)
+    {
+        progress?.Report("[STEP] WDI Test: gui Close WDI On, cho ACK 3s");
+        
+        // Step 1: Send Close WDI On command
+        var closeWdiOnResult = await ExecuteCommandStepAsync(
+            stepName: "Close WDI On",
+            timeout: _ackTimeout,
+            commandFunc: token => _testOrchestrator.SetWdiAsync(true, token),
+            expectedCommandId: G6TCommandId.CloseWdi,
+            progress: progress,
+            ct: ct).ConfigureAwait(false);
+
+        // Extract TX/RX frame từ message
+        // Format: [TX][COM5] 1F 2F 3F FF 00 04 01 EA
+        string txHex = ExtractHexFromMessage(closeWdiOnResult.Message, "[TX]");
+        string rxHex = ExtractHexFromMessage(closeWdiOnResult.Message, "[RX]");
+
+        if (!closeWdiOnResult.IsPassed)
+        {
+            progress?.Report("[ACK][FAIL] WDI Test - Close WDI On khong thanh cong.");
+            
+            // Ghi log vào file - FAIL
+            _testLogService?.LogWdiTest(txHex, rxHex, isPassed: false);
+            
+            return closeWdiOnResult;
+        }
+
+        // Delay ngắn để hardware relay ổn định trước khi camera bắt đầu detect
+        await Task.Delay(200, ct).ConfigureAwait(false);
+
+        var wdiLedTimeout = TimeSpan.FromSeconds(5);
+        progress?.Report($"[STEP] WDI Test: bat dau detect LED Do + Xanh trong {wdiLedTimeout.TotalSeconds:0}s");
+
+        // Step 2: Detect LED sequence (Red then Green)
+        var ledDetectResult = await _ledDetectionService.DetectSmokeHeatWdiSequenceAsync(
+            roi,
+            deviceType,
+            wdiLedTimeout,  // Use 5s timeout instead of _ledDetectTimeout (3s)
+            _ledDetectPollDelay,
+            progress,
+            ct).ConfigureAwait(false);
+
+        // Ghi log vào file
+        _testLogService?.LogWdiTest(txHex, rxHex, isPassed: ledDetectResult.IsPassed);
+
+        // Return kết quả với TX/RX được đính kèm trong message để DeviceTestLogWriter có thể extract
+        return new TestStepResult
+        {
+            StepName = "WDI Test",
+            IsPassed = ledDetectResult.IsPassed,
+            Message = $"[TX][COM] {txHex}{Environment.NewLine}[RX][COM] {rxHex}{Environment.NewLine}{ledDetectResult.Message}"
+        };
+    }
+    
+    /// <summary>
+    /// Extract hex string từ message format: [TX][COM5] 1F 2F 3F ...
+    /// </summary>
+    private static string ExtractHexFromMessage(string message, string marker)
+    {
+        if (string.IsNullOrWhiteSpace(message) || !message.Contains(marker))
+        {
+            return string.Empty;
+        }
+
+        var lines = message.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+        var line = lines.FirstOrDefault(l => l.Contains(marker));
+        
+        if (string.IsNullOrWhiteSpace(line))
+        {
+            return string.Empty;
+        }
+
+        // Format: [TX][COM5] 1F 2F 3F FF ...
+        // Tìm vị trí của ] thứ hai
+        var firstBracket = line.IndexOf(']');
+        if (firstBracket < 0)
+        {
+            return string.Empty;
+        }
+        
+        var secondBracket = line.IndexOf(']', firstBracket + 1);
+        if (secondBracket < 0)
+        {
+            return string.Empty;
+        }
+
+        // Lấy phần sau ] thứ hai
+        var hex = line.Substring(secondBracket + 1).Trim();
+        return hex;
+    }
+
 
     public async Task<IReadOnlyList<TestStepResult>> SendResetAsync(string g6tComPort, IProgress<string>? progress = null, CancellationToken ct = default)
     {
@@ -716,10 +1139,11 @@ public class SmokeDeviceTestService : ISmokeDeviceTestService
         IProgress<string>? progress,
         CancellationToken ct)
     {
-        var restoreAckTimeout = TimeSpan.FromSeconds(2);
+        // ⚡ OPTIMIZED: Giảm reset timeout từ 2s → 1s (tiết kiệm 3s khi reset)
+        var restoreAckTimeout = TimeSpan.FromSeconds(1);
 
         // Send PowerOff first then SetCalibPin OFF as requested
-        progress?.Report("[STEP] RESET: gửi lệnh Cấp nguồn OFF, chờ ACK 2s");
+        progress?.Report("[STEP] RESET: gửi lệnh Cấp nguồn OFF, chờ ACK 1s");
         await ExecuteCommandStepWithRetryAsync(
             stepName: "Reset PowerOff",
             timeout: restoreAckTimeout,
@@ -729,7 +1153,7 @@ public class SmokeDeviceTestService : ISmokeDeviceTestService
             progress: progress,
             ct: ct).ConfigureAwait(false);
 
-        progress?.Report("[STEP] RESET: gửi lệnh Set Calib Pin OFF, chờ ACK 2s");
+        progress?.Report("[STEP] RESET: gửi lệnh Set Calib Pin OFF, chờ ACK 1s");
         await ExecuteCommandStepWithRetryAsync(
             stepName: "Reset SetCalibPinOff",
             timeout: restoreAckTimeout,
@@ -739,7 +1163,7 @@ public class SmokeDeviceTestService : ISmokeDeviceTestService
             progress: progress,
             ct: ct).ConfigureAwait(false);
 
-        progress?.Report("[STEP] RESET: gửi lệnh UART OFF, chờ ACK 2s");
+        progress?.Report("[STEP] RESET: gửi lệnh UART OFF, chờ ACK 1s");
         var uartOffCommand = new G6TCommand
         {
             CommandId = G6TCommandId.RelayOutput,
@@ -765,7 +1189,8 @@ public class SmokeDeviceTestService : ISmokeDeviceTestService
         {
             progress?.Report("[CLEANUP] FINAL: Gui cac lenh tat nguon, calib, uart (cho ACK)");
 
-            var cleanupTimeout = TimeSpan.FromSeconds(2);
+            // ⚡ OPTIMIZED: Giảm cleanup timeout từ 2s → 1s (tiết kiệm 3s khi kết thúc)
+            var cleanupTimeout = TimeSpan.FromSeconds(1);
 
             // PowerOff with ACK
             progress?.Report($"[CLEANUP] Gui lenh PowerOff, cho ACK {cleanupTimeout.TotalSeconds}s");

@@ -136,7 +136,8 @@ namespace FCT.G6T
                     TimeSpan.FromSeconds(serialSettings.DetectorAckTimeoutSeconds),
                     TimeSpan.FromSeconds(testTimeouts.LedDetectTimeoutSeconds),
                     TimeSpan.FromSeconds(testTimeouts.ButtonTestTimeoutSeconds),
-                    TimeSpan.FromMilliseconds(testTimeouts.LedDetectPollDelayMs)));
+                    TimeSpan.FromMilliseconds(testTimeouts.LedDetectPollDelayMs),
+                    sp.GetRequiredService<ITestLogService>()));
             services.AddSingleton<IHeatDeviceTestService>(sp =>
                 new HeatDeviceTestService(
                     sp.GetRequiredService<TestOrchestrator>(),
@@ -151,7 +152,8 @@ namespace FCT.G6T
                     TimeSpan.FromSeconds(serialSettings.DetectorAckTimeoutSeconds),
                     TimeSpan.FromSeconds(testTimeouts.LedDetectTimeoutSeconds),
                     TimeSpan.FromSeconds(testTimeouts.ButtonTestTimeoutSeconds),
-                    TimeSpan.FromMilliseconds(testTimeouts.LedDetectPollDelayMs)));
+                    TimeSpan.FromMilliseconds(testTimeouts.LedDetectPollDelayMs),
+                    sp.GetRequiredService<ITestLogService>()));
             services.AddSingleton<IButtonDeviceTestService>(sp =>
                 new ButtonDeviceTestService(
                     sp.GetRequiredService<TestOrchestrator>(),
@@ -166,7 +168,8 @@ namespace FCT.G6T
                     TimeSpan.FromSeconds(serialSettings.DetectorAckTimeoutSeconds),
                     TimeSpan.FromSeconds(testTimeouts.LedDetectTimeoutSeconds),
                     TimeSpan.FromSeconds(testTimeouts.ButtonTestTimeoutSeconds),
-                    TimeSpan.FromMilliseconds(testTimeouts.LedDetectPollDelayMs)));
+                    TimeSpan.FromMilliseconds(testTimeouts.LedDetectPollDelayMs),
+                    sp.GetRequiredService<ITestLogService>()));
             services.AddSingleton<IBellDeviceTestService>(sp =>
                 new BellDeviceTestService(
                     sp.GetRequiredService<TestOrchestrator>(),
@@ -188,6 +191,12 @@ namespace FCT.G6T
             services.AddSingleton<ITestCaseProvider>(_ =>
                 new JsonTestCaseProvider(Path.Combine(baseDirectory, "config")));
             services.AddSingleton<IDeviceTestLogWriter, DeviceTestLogWriter>();
+            
+            // ========================================
+            // 🆕 Test Log Service - ghi log vào file log.txt
+            // ========================================
+            services.AddSingleton<ITestLogService>(_ =>
+                new TestLogService(Path.Combine(baseDirectory, "logs")));
 
             // ========================================
             // 🆕 RFP Flash Automation Services (Button, Smoke, Heat)

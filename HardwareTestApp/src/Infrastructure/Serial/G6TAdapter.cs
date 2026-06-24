@@ -101,6 +101,24 @@ public class G6TAdapter : IG6TAdapter
         };
         return SendCommandAsync(command, ct);
     }
+
+    /// <summary>
+    /// Bật 3 button1 cùng lúc. Frame TX: 1F 2F 3F FF 01 0B E5
+    /// </summary>
+    public Task<G6TResponse> Button3OnAsync(CancellationToken ct = default)
+    {
+        var frame = BuildFrameWithDir(DirReceive, (byte)G6TCommandId.Button3On);
+        return SendRawFrameAsync(G6TCommandId.Button3On, frame, ct);
+    }
+
+    /// <summary>
+    /// Tắt 3 button1 cùng lúc. Frame TX: 1F 2F 3F FF 01 0C E2
+    /// </summary>
+    public Task<G6TResponse> Button3OffAsync(CancellationToken ct = default)
+    {
+        var frame = BuildFrameWithDir(DirReceive, (byte)G6TCommandId.Button3Off);
+        return SendRawFrameAsync(G6TCommandId.Button3Off, frame, ct);
+    }
     public async Task<G6TResponse> SendCommandAsync(G6TCommand command, CancellationToken ct = default)
     {
         var frame = BuildFrame(command);
@@ -385,6 +403,111 @@ public class G6TAdapter : IG6TAdapter
         body.Add(bcc);
 
         return body.ToArray();
+    }
+
+    /// <summary>
+    /// Build frame với direction byte tuỳ ý (dùng cho các command đặc biệt như Button3On/Off).
+    /// </summary>
+    internal byte[] BuildFrameWithDir(byte dir, byte commandId)
+    {
+        var body = new List<byte>();
+        body.AddRange(FrameHeader);
+        body.Add(dir);
+        body.Add(commandId);
+
+        var bcc = CalcBcc(body.ToArray());
+        body.Add(bcc);
+
+        return body.ToArray();
+    }
+
+    /// <summary>
+    /// Gửi frame đã build sẵn và chờ ACK, dùng cho các command không đi qua BuildFrame tiêu chuẩn.
+    /// </summary>
+    private async Task<G6TResponse> SendRawFrameAsync(G6TCommandId expectedCommandId, byte[] frame, CancellationToken ct)
+    {
+        var portName = string.IsNullOrWhiteSpace(_connectedComPort) ? "UNKNOWN" : _connectedComPort;
+        Exception? lastException = null;
+
+        for (var attempt = 1; attempt <= _frameRetryCount + 1; attempt++)
+        {
+            ct.ThrowIfCancellationRequested();
+
+            var txMessage = $"G6T TX [{portName}] attempt {attempt}: {BytesToHex(frame)}";
+            _logger.LogInformation("{Message}", txMessage);
+            Trace?.Invoke(this, new G6TTraceEventArgs(txMessage));
+
+            try
+            {
+                await _port.SendAsync(frame, CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (HalHardwareException ex)
+            {
+                throw new DomainHardwareException($"G6T COM {portName} hardware error while sending frame.", ex);
+            }
+
+            using var attemptCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            attemptCts.CancelAfter(_frameAckTimeout);
+
+            while (!attemptCts.IsCancellationRequested)
+            {
+                byte[] raw;
+                try
+                {
+                    raw = await _port.ReceiveAsync(attemptCts.Token).ConfigureAwait(false);
+                }
+                catch (HalHardwareException ex)
+                {
+                    throw new DomainHardwareException($"G6T COM {portName} hardware error while receiving ACK.", ex);
+                }
+                catch (TimeoutException ex)
+                {
+                    if (ct.IsCancellationRequested)
+                        throw new OperationCanceledException(ct);
+                    lastException = ex;
+                    break;
+                }
+
+                _logger.LogDebug("G6T RX [{Port}] attempt {Attempt}: {Frame}", portName, attempt, BytesToHex(raw));
+
+                if (raw.Length < 8)
+                {
+                    lastException = new InvalidDataException($"Response quá ngắn: {raw.Length} bytes | [PORT][{portName}] IsOpen={_port.IsOpen} | [TX][{portName}] {BytesToHex(frame)} | [RX][{portName}] {BytesToHex(raw)}");
+                    continue;
+                }
+
+                G6TResponse parsed;
+                try
+                {
+                    parsed = ParseResponse(raw, frame, portName);
+                }
+                catch (InvalidDataException ex)
+                {
+                    lastException = ex;
+                    continue;
+                }
+
+                if (parsed.CommandId != expectedCommandId)
+                {
+                    lastException = new InvalidDataException($"ACK command mismatch — expected 0x{(byte)expectedCommandId:X2}, got 0x{(byte)parsed.CommandId:X2} | [PORT][{portName}] IsOpen={_port.IsOpen} | [TX][{portName}] {BytesToHex(frame)} | [RX][{portName}] {BytesToHex(raw)}");
+                    continue;
+                }
+
+                return new G6TResponse
+                {
+                    CommandId = parsed.CommandId,
+                    Status = parsed.Status,
+                    ComPort = portName,
+                    IsOpen = _port.IsOpen,
+                    TxFrame = frame,
+                    RxFrame = raw,
+                };
+            }
+        }
+
+        var timeoutMsg = $"ACK timeout after {_frameRetryCount + 1} attempts | [PORT][{portName}] IsOpen={_port.IsOpen} | [TX][{portName}] {BytesToHex(frame)} | [RX][{portName}] <empty>";
+        _logger.LogError("G6T SendRawFrameAsync [{Port}]: {Error}", portName, timeoutMsg);
+        throw lastException ?? new TimeoutException(timeoutMsg);
     }
 
     internal static byte CalcBcc(byte[] frame)

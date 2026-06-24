@@ -54,53 +54,50 @@ public class TestOrchestrator
         }, ct);
     }
 
-    public async Task<G6TResponse> ReadSensorSignalAsync(CancellationToken ct = default)
+    public async Task<G6TResponse> ReadSensorSignalAsync(CancellationToken ct = default, IProgress<string>? progress = null)
     {
         _logger.LogInformation("Send ReadSensorSignal (0x0A) command to G6T for WDI Test.");
         
-        // ReadSensorSignal đặc biệt: response trả về với CommandId=0x02 thay vì 0x0A
-        // Vì vậy không dùng SendCommandAsync (vì nó check CommandId phải match)
-        // Mà dùng SendCommandNoAckAsync + đợi response riêng
+        // ReadSensorSignal (chuông đèn): response trả về với CommandId=0x0A, Status=0x06 là PASS
+        // Khác firmware button/smoke (trả về CommandId=0x02)
+        // Dùng SendCommandNoAckAsync + poll ReadRawFrameAsync vì SendCommandAsync check CommandId match
         
         var command = new G6TCommand
         {
             CommandId = G6TCommandId.ReadSensorSignal,
             Data = new byte[] { 0x00 },
         };
-        
+
         // Gửi lệnh không đợi ACK
         await _g6t.SendCommandNoAckAsync(command, ct).ConfigureAwait(false);
         
-        // Đợi response trong 5s
-        using var responseCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        responseCts.CancelAfter(TimeSpan.FromSeconds(5));
-        
+        // Đợi response — poll 500ms/lần trong tổng timeout do caller truyền vào qua ct
         var startTime = DateTime.UtcNow;
-        var timeout = TimeSpan.FromSeconds(5);
+        var timeout = TimeSpan.FromSeconds(5); // fallback nếu caller không set ct timeout
         
         while (DateTime.UtcNow - startTime < timeout)
         {
             ct.ThrowIfCancellationRequested();
             
-            var response = await _g6t.ReadRawFrameAsync(TimeSpan.FromMilliseconds(500), responseCts.Token).ConfigureAwait(false);
+            var response = await _g6t.ReadRawFrameAsync(TimeSpan.FromMilliseconds(500), ct).ConfigureAwait(false);
             
             if (response == null)
-                continue; // Timeout 500ms, thử lại
-            
-            // Response của ReadSensorSignal có CommandId=0x02 (TestButton)
-            if (response.CommandId == G6TCommandId.TestButton) // 0x02
+                continue; // poll 500ms không có dữ liệu, thử lại
+
+            _logger.LogInformation("ReadSensorSignal: received CommandId=0x{Cmd:X2}, Status=0x{Status:X2}",
+                (byte)response.CommandId, (byte)response.Status);
+
+            // Chuông đèn reply CommandId=0x0A (ReadSensorSignal) — khác button/smoke reply 0x02
+            if (response.CommandId == G6TCommandId.ReadSensorSignal) // 0x0A
             {
-                _logger.LogInformation("ReadSensorSignal response received: CommandId=0x{CommandId:X2}, Status=0x{Status:X2}",
-                    (byte)response.CommandId, (byte)response.Status);
                 return response;
             }
             
-            // Frame khác → bỏ qua, đợi tiếp
-            _logger.LogDebug("ReadSensorSignal: Skipping frame with CommandId=0x{CommandId:X2}", (byte)response.CommandId);
+            // Frame khác (ví dụ echo hoặc frame tồn đọng) → bỏ qua, đợi tiếp
+            _logger.LogDebug("ReadSensorSignal: bỏ qua frame CommandId=0x{Cmd:X2}", (byte)response.CommandId);
         }
         
-        // Timeout 5s
-        throw new TimeoutException("ReadSensorSignal timeout - no response with CommandId=0x02 received within 5s.");
+        throw new TimeoutException("ReadSensorSignal timeout - khong nhan duoc response CommandId=0x0A trong 5s.");
     }
 
     public Task<G6TResponse> SetCalibPinAsync(bool set, CancellationToken ct = default)
@@ -177,6 +174,18 @@ public class TestOrchestrator
     public Task<G6TResponse> ButtonBell3OffAsync(CancellationToken ct = default)
     {
         return SendButtonBellAsync(0x04, false, ct);
+    }
+
+    /// <summary>Bật 3 button cùng lúc. Frame TX: 1F 2F 3F FF 01 0B &lt;BCC&gt;</summary>
+    public Task<G6TResponse> Button3OnAsync(CancellationToken ct = default)
+    {
+        return _g6t.Button3OnAsync(ct);
+    }
+
+    /// <summary>Tắt 3 button cùng lúc. Frame TX: 1F 2F 3F FF 01 0C &lt;BCC&gt;</summary>
+    public Task<G6TResponse> Button3OffAsync(CancellationToken ct = default)
+    {
+        return _g6t.Button3OffAsync(ct);
     }
 
     public Task<G6TResponse> ReadInput1Async(CancellationToken ct = default)

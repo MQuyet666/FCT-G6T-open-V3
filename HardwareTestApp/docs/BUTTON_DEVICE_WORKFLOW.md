@@ -114,7 +114,7 @@ Exception Handling:
 Result: FAIL → Dừng flow
 ```
 
-#### **Bước 7: Write Serial**
+#### **BƯỚC 6: Write Serial**
 ```
 Method: _detectorAdapter.WriteSerialAsync()
 Timeout: _detectorAckTimeout
@@ -122,8 +122,6 @@ Frame: 01 57 31 02 31 2E 30 2E 31 28 31 31 31 31 31 31 31 31 31 31 31 31 29 03 5
 Expected ACK: 0x06 = PASS, 0x15 = FAIL
 Result: FAIL → Dừng flow
 ```
-
-**Delay 1 giây sau Write Serial**
 
 #### **Bước 8: Write QR (Nếu có QR)**
 ```
@@ -133,8 +131,6 @@ Condition: Chỉ thực hiện nếu qrValue không rỗng
 Expected ACK: 0x06 = PASS, 0x15 = FAIL
 Result: FAIL → Dừng flow
 ```
-
-**Delay 1 giây sau Write QR**
 
 #### **Bước 9: Lora Test**
 ```
@@ -195,13 +191,57 @@ Input:
   - buttonRois: Danh sách các ROI nút bấm
   - Timeout: 5 giây
   - _ledDetectPollDelay: Độ trễ giữa các lần kiểm tra
-Expected: Phát hiện LED đỏ blink 3 lần trong 5 giây
+Expected: Phát hiện LED đỏ blink 1 lần trong 5 giây
 ```
 
 **Kết Quả Button Test:**
 ```
-Pass: Cả Activate ACK và ROI3 Red Detection đều PASS → Kết thúc
+Pass: Cả Activate ACK và ROI3 Red Detection đều PASS → Tiếp tục WDI Test
 Fail: Một trong hai FAIL → Retry (nếu còn lượt) hoặc Kết thúc
+```
+
+---
+
+#### **Bước 13: WDI Test (Sau khi Button Test PASS)**
+
+**13a. Delay 1 Giây**
+```
+Action: await Task.Delay(1000)
+Purpose: Chờ ổn định sau Button Test
+```
+
+**13b. Send Close WDI ON**
+```
+Command: _testOrchestrator.SetWdiAsync(true)
+Frame: 1F 2F 3F FF 00 04 01 EA
+Expected: G6TCommandId.TestButton
+Timeout: _ackTimeout (3s)
+```
+
+**13c. Detect 3 LED Blink 1 Lần**
+```
+Method: _ledDetectionService.DetectBellWdiBlinkAsync()
+Input:
+  - roi1: Vùng ROI chính
+  - buttonRois: Danh sách các ROI nút bấm
+  - expectedBlinkCount: 1 (expect exactly 1 blink)
+  - Timeout: 5 giây
+  - _ledDetectPollDelay: Độ trễ giữa các lần kiểm tra
+Expected: Phát hiện 3 LED (Red, Green, Yellow) blink 1 lần
+```
+
+**13d. Close WDI OFF (Cleanup)**
+```
+Command: _testOrchestrator.SetWdiAsync(false)
+Frame: 1F 2F 3F FF 00 04 00 EB
+Purpose: Tắt WDI sau khi test (always executes)
+```
+
+**Kết Quả WDI Test:**
+```
+Pass: Close WDI ON ACK PASS + Detect 3 LED blink 1 lần → Kết thúc
+Fail: Một trong hai FAIL → Kết thúc
+Note: Close WDI OFF luôn được gọi trong finally block
 ```
 
 ---
@@ -392,7 +432,7 @@ UnauthorizedAccessException / IOException:
 
 ### Button ROI3 Detection Log
 ```
-[ROI3][RED] Blink count: {count}/3
+[ROI3][RED] Blink count: {count}/1
 [ACK][PASS/FAIL] Button ROI3 Red Detect - {message}
 ```
 

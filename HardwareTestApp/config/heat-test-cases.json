@@ -98,5 +98,30 @@
         "maxRetry": 0
       }
     ]
+  },
+  {
+    "id": "TC_HEAT_05",
+    "name": "WDI Test",
+    "deviceType": "HEAT",
+    "steps": [
+      {
+        "order": 1,
+        "description": "Close WDI On and detect LED sequence Red then Green",
+        "command": "CLOSE_WDI_ON",
+        "expectedLed": "RED_GREEN_SEQUENCE",
+        "timeout": 5000,
+        "maxRetry": 0
+      }
+    ],
+    "teardown": [
+      {
+        "order": 1,
+        "description": "Close WDI Off",
+        "command": "CLOSE_WDI_OFF",
+        "expectedLed": "",
+        "timeout": 3000,
+        "maxRetry": 0
+      }
+    ]
   }
 ]

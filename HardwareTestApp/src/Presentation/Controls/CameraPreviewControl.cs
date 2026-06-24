@@ -25,6 +25,31 @@ public partial class CameraPreviewControl : UserControl
     private string _currentDeviceType = "smoke";
     private int _draggedButtonRoiIndex = -1;
     private Point _dragOffsetSource;
+    
+    // Resize state for single ROI mode (smoke, heat)
+    private bool _isResizingSingleRoi;
+    private Point _resizeStartPoint;
+    private Rectangle _resizeStartRect;
+    private ResizeHandle _activeResizeHandle = ResizeHandle.None;
+    
+    // Resize state for button ROI mode
+    private int _resizingButtonRoiIndex = -1;
+    private Point _resizeStartPointButton;
+    private Rectangle _resizeStartRectButton;
+    private ResizeHandle _activeResizeHandleButton = ResizeHandle.None;
+    
+    private enum ResizeHandle
+    {
+        None,
+        TopLeft,
+        TopRight,
+        BottomLeft,
+        BottomRight,
+        Left,
+        Right,
+        Top,
+        Bottom
+    }
 
     // Inject interface � kh�ng new tr?c ti?p adapter
     public CameraPreviewControl(ICameraPreviewAppService camera, IRoiSettingsService roiSettingsService)
@@ -384,7 +409,7 @@ public partial class CameraPreviewControl : UserControl
                 Math.Max(1, (int)Math.Round(_roi1SourceRect.Width * scaleX)),
                 Math.Max(1, (int)Math.Round(_roi1SourceRect.Height * scaleY)));
 
-            DrawRoi(e.Graphics, roiOnView, _roi1Color, "ROI");
+            DrawRoiWithHandles(e.Graphics, roiOnView, _roi1Color, "ROI");
         }
         else
         {
@@ -395,21 +420,27 @@ public partial class CameraPreviewControl : UserControl
             var isBellDevice = _currentDeviceType.Equals("bell", StringComparison.OrdinalIgnoreCase);
             if (isBellDevice)
             {
-                DrawRoi(e.Graphics, roi1OnView, _roi1Color, "ROI1-RED");
-                DrawRoi(e.Graphics, roi2OnView, _roi2Color, "ROI2-BLUE+RED");
-                DrawRoi(e.Graphics, roi3OnView, _roi3Color, "ROI3-GREEN+ORANGE");
+                DrawRoiWithHandles(e.Graphics, roi1OnView, _roi1Color, "ROI1-RED");
+                DrawRoiWithHandles(e.Graphics, roi2OnView, _roi2Color, "ROI2-BLUE+RED");
+                DrawRoiWithHandles(e.Graphics, roi3OnView, _roi3Color, "ROI3-GREEN+ORANGE");
             }
             else
             {
-                DrawRoi(e.Graphics, roi1OnView, _roi1Color, "ROI1-BLUE");
-                DrawRoi(e.Graphics, roi2OnView, _roi2Color, "ROI2-YELLOW");
-                DrawRoi(e.Graphics, roi3OnView, _roi3Color, "ROI3-RED");
+                DrawRoiWithHandles(e.Graphics, roi1OnView, _roi1Color, "ROI1-BLUE");
+                DrawRoiWithHandles(e.Graphics, roi2OnView, _roi2Color, "ROI2-YELLOW");
+                DrawRoiWithHandles(e.Graphics, roi3OnView, _roi3Color, "ROI3-RED");
             }
         }
     }
 
     private void PictureBox_MouseClick(object? sender, MouseEventArgs e)
     {
+        // Bỏ qua khi đang resize hoặc drag
+        if (_isResizingSingleRoi || _resizingButtonRoiIndex >= 0 || _draggedButtonRoiIndex >= 0)
+        {
+            return;
+        }
+
         if (_buttonRoiMode)
         {
             return;
@@ -452,12 +483,88 @@ public partial class CameraPreviewControl : UserControl
 
     private void PictureBox_MouseDown(object? sender, MouseEventArgs e)
     {
-        if (!_buttonRoiMode || e.Button != MouseButtons.Left || !TryGetSourcePoint(e.Location, out var sourcePoint))
+        if (_latestFrameSize.Width <= 0 || _latestFrameSize.Height <= 0 || e.Button != MouseButtons.Left)
         {
             return;
         }
 
+        if (!TryGetSourcePoint(e.Location, out var sourcePoint))
+        {
+            return;
+        }
+
+        var scaleX = pictureBox.ClientSize.Width / (float)_latestFrameSize.Width;
+        var scaleY = pictureBox.ClientSize.Height / (float)_latestFrameSize.Height;
+
+        if (!_buttonRoiMode)
+        {
+            // Single ROI mode (smoke, heat)
+            var roiOnView = ScaleRoi(_roi1SourceRect, scaleX, scaleY);
+            var handle = GetResizeHandle(e.Location, roiOnView);
+
+            if (handle != ResizeHandle.None)
+            {
+                // Start resizing
+                _isResizingSingleRoi = true;
+                _activeResizeHandle = handle;
+                _resizeStartPoint = sourcePoint;
+                _resizeStartRect = _roi1SourceRect;
+                pictureBox.Capture = true;
+                return;
+            }
+
+            // Check if clicking inside ROI (for dragging)
+            if (_roi1SourceRect.Contains(sourcePoint))
+            {
+                _draggedButtonRoiIndex = 0; // Reuse for single mode
+                _dragOffsetSource = new Point(sourcePoint.X - _roi1SourceRect.X, sourcePoint.Y - _roi1SourceRect.Y);
+                pictureBox.Capture = true;
+                pictureBox.Cursor = Cursors.SizeAll;
+            }
+            return;
+        }
+
+        // Button/Multi ROI mode
         EnsureButtonRoisInitialized();
+        
+        var roi1OnView = ScaleRoi(_roi1SegmentRect, scaleX, scaleY);
+        var roi2OnView = ScaleRoi(_roi2SourceRect, scaleX, scaleY);
+        var roi3OnView = ScaleRoi(_roi3SourceRect, scaleX, scaleY);
+        
+        var handle1 = GetResizeHandle(e.Location, roi1OnView);
+        var handle2 = GetResizeHandle(e.Location, roi2OnView);
+        var handle3 = GetResizeHandle(e.Location, roi3OnView);
+
+        // Check resize handles first
+        if (handle1 != ResizeHandle.None)
+        {
+            _resizingButtonRoiIndex = 0;
+            _activeResizeHandleButton = handle1;
+            _resizeStartPointButton = sourcePoint;
+            _resizeStartRectButton = _roi1SegmentRect;
+            pictureBox.Capture = true;
+            return;
+        }
+        if (handle2 != ResizeHandle.None)
+        {
+            _resizingButtonRoiIndex = 1;
+            _activeResizeHandleButton = handle2;
+            _resizeStartPointButton = sourcePoint;
+            _resizeStartRectButton = _roi2SourceRect;
+            pictureBox.Capture = true;
+            return;
+        }
+        if (handle3 != ResizeHandle.None)
+        {
+            _resizingButtonRoiIndex = 2;
+            _activeResizeHandleButton = handle3;
+            _resizeStartPointButton = sourcePoint;
+            _resizeStartRectButton = _roi3SourceRect;
+            pictureBox.Capture = true;
+            return;
+        }
+
+        // Check dragging
         var rois = new[] { _roi1SegmentRect, _roi2SourceRect, _roi3SourceRect };
         for (var i = rois.Length - 1; i >= 0; i--)
         {
@@ -476,46 +583,160 @@ public partial class CameraPreviewControl : UserControl
 
     private void PictureBox_MouseMove(object? sender, MouseEventArgs e)
     {
+        if (_latestFrameSize.Width <= 0 || _latestFrameSize.Height <= 0)
+        {
+            return;
+        }
+
+        var scaleX = pictureBox.ClientSize.Width / (float)_latestFrameSize.Width;
+        var scaleY = pictureBox.ClientSize.Height / (float)_latestFrameSize.Height;
+
         if (!_buttonRoiMode)
         {
+            // Single ROI mode (smoke, heat)
+            if (!_isResizingSingleRoi && _draggedButtonRoiIndex < 0)
+            {
+                var roiOnView = ScaleRoi(_roi1SourceRect, scaleX, scaleY);
+                var handle = GetResizeHandle(e.Location, roiOnView);
+
+                if (handle != ResizeHandle.None)
+                {
+                    pictureBox.Cursor = GetResizeCursor(handle);
+                }
+                else if (TryGetSourcePoint(e.Location, out var hoverPoint) && _roi1SourceRect.Contains(hoverPoint))
+                {
+                    pictureBox.Cursor = Cursors.SizeAll;
+                }
+                else
+                {
+                    pictureBox.Cursor = Cursors.Default;
+                }
+                return;
+            }
+
+            if (!TryGetSourcePoint(e.Location, out var sourcePoint))
+            {
+                return;
+            }
+
+            // Handle resizing
+            if (_isResizingSingleRoi)
+            {
+                var deltaX = sourcePoint.X - _resizeStartPoint.X;
+                var deltaY = sourcePoint.Y - _resizeStartPoint.Y;
+                var newRect = ApplyResize(_resizeStartRect, _activeResizeHandle, deltaX, deltaY);
+                
+                // Enforce minimum size
+                if (newRect.Width < 20) newRect.Width = 20;
+                if (newRect.Height < 20) newRect.Height = 20;
+
+                _roi1SourceRect = ClampRoiToFrame(newRect, _latestFrameSize);
+                pictureBox.Invalidate();
+                return;
+            }
+
+            // Handle dragging in single mode
+            if (_draggedButtonRoiIndex == 0)
+            {
+                var next = new Rectangle(
+                    sourcePoint.X - _dragOffsetSource.X,
+                    sourcePoint.Y - _dragOffsetSource.Y,
+                    _roi1SourceRect.Width,
+                    _roi1SourceRect.Height);
+
+                _roi1SourceRect = ClampRoiToFrame(next, _latestFrameSize);
+                pictureBox.Invalidate();
+            }
             return;
         }
 
-        if (_draggedButtonRoiIndex < 0)
+        // Button/Multi ROI mode
+        if (_resizingButtonRoiIndex < 0 && _draggedButtonRoiIndex < 0)
         {
-            pictureBox.Cursor = TryGetSourcePoint(e.Location, out var hoverPoint) && IsAnyButtonRoiHit(hoverPoint)
-                ? Cursors.SizeAll
-                : Cursors.Default;
+            var roi1OnView = ScaleRoi(_roi1SegmentRect, scaleX, scaleY);
+            var roi2OnView = ScaleRoi(_roi2SourceRect, scaleX, scaleY);
+            var roi3OnView = ScaleRoi(_roi3SourceRect, scaleX, scaleY);
+
+            var handle1 = GetResizeHandle(e.Location, roi1OnView);
+            var handle2 = GetResizeHandle(e.Location, roi2OnView);
+            var handle3 = GetResizeHandle(e.Location, roi3OnView);
+
+            if (handle1 != ResizeHandle.None || handle2 != ResizeHandle.None || handle3 != ResizeHandle.None)
+            {
+                var activeHandle = handle1 != ResizeHandle.None ? handle1 : (handle2 != ResizeHandle.None ? handle2 : handle3);
+                pictureBox.Cursor = GetResizeCursor(activeHandle);
+            }
+            else if (TryGetSourcePoint(e.Location, out var hoverPoint) && IsAnyButtonRoiHit(hoverPoint))
+            {
+                pictureBox.Cursor = Cursors.SizeAll;
+            }
+            else
+            {
+                pictureBox.Cursor = Cursors.Default;
+            }
             return;
         }
 
-        if (!TryGetSourcePoint(e.Location, out var sourcePoint))
+        if (!TryGetSourcePoint(e.Location, out var sourcePoint2))
         {
             return;
         }
 
-        var current = GetButtonRoiByIndex(_draggedButtonRoiIndex);
-        var next = new Rectangle(
-            sourcePoint.X - _dragOffsetSource.X,
-            sourcePoint.Y - _dragOffsetSource.Y,
-            current.Width,
-            current.Height);
+        // Handle button ROI resizing
+        if (_resizingButtonRoiIndex >= 0)
+        {
+            var deltaX = sourcePoint2.X - _resizeStartPointButton.X;
+            var deltaY = sourcePoint2.Y - _resizeStartPointButton.Y;
+            var newRect = ApplyResize(_resizeStartRectButton, _activeResizeHandleButton, deltaX, deltaY);
 
-        SetButtonRoiByIndex(_draggedButtonRoiIndex, ClampRoiToFrame(next, _latestFrameSize));
-        pictureBox.Invalidate();
+            // Enforce minimum size
+            if (newRect.Width < 20) newRect.Width = 20;
+            if (newRect.Height < 20) newRect.Height = 20;
+
+            newRect = ClampRoiToFrame(newRect, _latestFrameSize);
+            SetButtonRoiByIndex(_resizingButtonRoiIndex, newRect);
+            pictureBox.Invalidate();
+            return;
+        }
+
+        // Handle button ROI dragging
+        if (_draggedButtonRoiIndex >= 0)
+        {
+            var current = GetButtonRoiByIndex(_draggedButtonRoiIndex);
+            var next = new Rectangle(
+                sourcePoint2.X - _dragOffsetSource.X,
+                sourcePoint2.Y - _dragOffsetSource.Y,
+                current.Width,
+                current.Height);
+
+            SetButtonRoiByIndex(_draggedButtonRoiIndex, ClampRoiToFrame(next, _latestFrameSize));
+            pictureBox.Invalidate();
+        }
     }
 
     private void PictureBox_MouseUp(object? sender, MouseEventArgs e)
     {
-        if (_draggedButtonRoiIndex < 0)
+        if (_isResizingSingleRoi || _resizingButtonRoiIndex >= 0 || _draggedButtonRoiIndex >= 0)
         {
-            return;
+            // Save changes
+            if (!_buttonRoiMode)
+            {
+                _roiSettingsService.SaveSingleRoi(_currentDeviceType, _roi1SourceRect, _latestFrameSize);
+                _roi1Customized = true;
+            }
+            else
+            {
+                SaveCurrentMultiRois();
+            }
         }
 
+        _isResizingSingleRoi = false;
+        _resizingButtonRoiIndex = -1;
         _draggedButtonRoiIndex = -1;
+        _activeResizeHandle = ResizeHandle.None;
+        _activeResizeHandleButton = ResizeHandle.None;
         pictureBox.Capture = false;
         pictureBox.Cursor = Cursors.Default;
-        SaveCurrentMultiRois();
     }
 
     private static Rectangle ClampRoiToFrame(Rectangle roi, Size frameSize)
@@ -667,6 +888,141 @@ public partial class CameraPreviewControl : UserControl
         var labelX = Math.Max(0, roiOnView.X - (int)Math.Ceiling(labelSize.Width) - 4);
         var labelY = Math.Max(0, roiOnView.Y + (roiOnView.Height - (int)Math.Ceiling(labelSize.Height)) / 2);
         graphics.DrawString(label, SystemFonts.DefaultFont, roiBrush, labelX, labelY);
+    }
+
+    private static void DrawRoiWithHandles(Graphics graphics, Rectangle roiOnView, Color color, string label)
+    {
+        // Draw ROI rectangle
+        using var roiPen = new Pen(color, 2);
+        using var roiBrush = new SolidBrush(color);
+        graphics.DrawRectangle(roiPen, roiOnView);
+
+        // Draw label
+        var labelSize = graphics.MeasureString(label, SystemFonts.DefaultFont);
+        var labelX = Math.Max(0, roiOnView.X - (int)Math.Ceiling(labelSize.Width) - 4);
+        var labelY = Math.Max(0, roiOnView.Y + (roiOnView.Height - (int)Math.Ceiling(labelSize.Height)) / 2);
+        graphics.DrawString(label, SystemFonts.DefaultFont, roiBrush, labelX, labelY);
+
+        // Draw resize handles (small squares at corners and edges)
+        const int handleSize = 6;
+        using var handleBrush = new SolidBrush(Color.White);
+        using var handlePen = new Pen(color, 1);
+
+        // Corners
+        DrawHandle(graphics, handleBrush, handlePen, roiOnView.Left, roiOnView.Top, handleSize);
+        DrawHandle(graphics, handleBrush, handlePen, roiOnView.Right, roiOnView.Top, handleSize);
+        DrawHandle(graphics, handleBrush, handlePen, roiOnView.Left, roiOnView.Bottom, handleSize);
+        DrawHandle(graphics, handleBrush, handlePen, roiOnView.Right, roiOnView.Bottom, handleSize);
+
+        // Edges (middle points)
+        DrawHandle(graphics, handleBrush, handlePen, roiOnView.Left, roiOnView.Top + roiOnView.Height / 2, handleSize);
+        DrawHandle(graphics, handleBrush, handlePen, roiOnView.Right, roiOnView.Top + roiOnView.Height / 2, handleSize);
+        DrawHandle(graphics, handleBrush, handlePen, roiOnView.Left + roiOnView.Width / 2, roiOnView.Top, handleSize);
+        DrawHandle(graphics, handleBrush, handlePen, roiOnView.Left + roiOnView.Width / 2, roiOnView.Bottom, handleSize);
+    }
+
+    private static void DrawHandle(Graphics graphics, Brush brush, Pen pen, int x, int y, int size)
+    {
+        var halfSize = size / 2;
+        var rect = new Rectangle(x - halfSize, y - halfSize, size, size);
+        graphics.FillRectangle(brush, rect);
+        graphics.DrawRectangle(pen, rect);
+    }
+
+    private ResizeHandle GetResizeHandle(Point viewPoint, Rectangle roiOnView)
+    {
+        const int handleSize = 8;
+
+        // Check corners first
+        if (IsPointNear(viewPoint, new Point(roiOnView.Left, roiOnView.Top), handleSize))
+            return ResizeHandle.TopLeft;
+        if (IsPointNear(viewPoint, new Point(roiOnView.Right, roiOnView.Top), handleSize))
+            return ResizeHandle.TopRight;
+        if (IsPointNear(viewPoint, new Point(roiOnView.Left, roiOnView.Bottom), handleSize))
+            return ResizeHandle.BottomLeft;
+        if (IsPointNear(viewPoint, new Point(roiOnView.Right, roiOnView.Bottom), handleSize))
+            return ResizeHandle.BottomRight;
+
+        // Check edges
+        if (Math.Abs(viewPoint.X - roiOnView.Left) < handleSize &&
+            viewPoint.Y >= roiOnView.Top && viewPoint.Y <= roiOnView.Bottom)
+            return ResizeHandle.Left;
+        if (Math.Abs(viewPoint.X - roiOnView.Right) < handleSize &&
+            viewPoint.Y >= roiOnView.Top && viewPoint.Y <= roiOnView.Bottom)
+            return ResizeHandle.Right;
+        if (Math.Abs(viewPoint.Y - roiOnView.Top) < handleSize &&
+            viewPoint.X >= roiOnView.Left && viewPoint.X <= roiOnView.Right)
+            return ResizeHandle.Top;
+        if (Math.Abs(viewPoint.Y - roiOnView.Bottom) < handleSize &&
+            viewPoint.X >= roiOnView.Left && viewPoint.X <= roiOnView.Right)
+            return ResizeHandle.Bottom;
+
+        return ResizeHandle.None;
+    }
+
+    private static bool IsPointNear(Point p1, Point p2, int threshold)
+    {
+        return Math.Abs(p1.X - p2.X) < threshold && Math.Abs(p1.Y - p2.Y) < threshold;
+    }
+
+    private static Cursor GetResizeCursor(ResizeHandle handle)
+    {
+        return handle switch
+        {
+            ResizeHandle.TopLeft or ResizeHandle.BottomRight => Cursors.SizeNWSE,
+            ResizeHandle.TopRight or ResizeHandle.BottomLeft => Cursors.SizeNESW,
+            ResizeHandle.Left or ResizeHandle.Right => Cursors.SizeWE,
+            ResizeHandle.Top or ResizeHandle.Bottom => Cursors.SizeNS,
+            _ => Cursors.Default
+        };
+    }
+
+    private static Rectangle ApplyResize(Rectangle startRect, ResizeHandle handle, int deltaX, int deltaY)
+    {
+        return handle switch
+        {
+            ResizeHandle.TopLeft => new Rectangle(
+                startRect.X + deltaX,
+                startRect.Y + deltaY,
+                startRect.Width - deltaX,
+                startRect.Height - deltaY),
+            ResizeHandle.TopRight => new Rectangle(
+                startRect.X,
+                startRect.Y + deltaY,
+                startRect.Width + deltaX,
+                startRect.Height - deltaY),
+            ResizeHandle.BottomLeft => new Rectangle(
+                startRect.X + deltaX,
+                startRect.Y,
+                startRect.Width - deltaX,
+                startRect.Height + deltaY),
+            ResizeHandle.BottomRight => new Rectangle(
+                startRect.X,
+                startRect.Y,
+                startRect.Width + deltaX,
+                startRect.Height + deltaY),
+            ResizeHandle.Left => new Rectangle(
+                startRect.X + deltaX,
+                startRect.Y,
+                startRect.Width - deltaX,
+                startRect.Height),
+            ResizeHandle.Right => new Rectangle(
+                startRect.X,
+                startRect.Y,
+                startRect.Width + deltaX,
+                startRect.Height),
+            ResizeHandle.Top => new Rectangle(
+                startRect.X,
+                startRect.Y + deltaY,
+                startRect.Width,
+                startRect.Height - deltaY),
+            ResizeHandle.Bottom => new Rectangle(
+                startRect.X,
+                startRect.Y,
+                startRect.Width,
+                startRect.Height + deltaY),
+            _ => startRect
+        };
     }
 
     // Khi form d�ng ? d?n d?p

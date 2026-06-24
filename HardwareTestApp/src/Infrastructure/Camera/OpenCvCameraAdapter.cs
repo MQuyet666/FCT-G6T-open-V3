@@ -168,6 +168,20 @@ public class OpenCvCameraAdapter : ICameraService, IDisposable
 
         using var mat = new Mat();
         await Task.Run(() => _capture.Read(mat)).ConfigureAwait(false);
+
+        // Guard: nếu Read() trả về empty frame (camera ngắt hoặc buffer chưa sẵn sàng),
+        // retry 1 lần sau 50ms thay vì xử lý bitmap rỗng gây false-positive LED detection.
+        if (mat.Empty())
+        {
+            await Task.Delay(50).ConfigureAwait(false);
+            await Task.Run(() => _capture.Read(mat)).ConfigureAwait(false);
+        }
+
+        if (mat.Empty())
+        {
+            throw new InvalidOperationException("Camera tra ve frame rong - kiem tra ket noi camera.");
+        }
+
         using var bitmap = ConvertMatToBitmap(mat);
         return ToCameraFrame(bitmap, DateTime.Now);
     }

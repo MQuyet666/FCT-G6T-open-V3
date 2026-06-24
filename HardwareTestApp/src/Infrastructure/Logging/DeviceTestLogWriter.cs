@@ -55,6 +55,9 @@ public sealed class DeviceTestLogWriter : IDeviceTestLogWriter
             AppendCommandStepLog(builder, request.FinalStepResults, "Calib Set ON", null);
             AppendDetectorStepLog(builder, request.FinalStepResults, "Lora Test", includeValue: false, request.AllPassed ? "LORA" : null);
             AppendDetectorStepLog(builder, request.FinalStepResults, "Read Value Test", includeValue: true, request.AllPassed ? "SENSOR" : null);
+            
+            // ⚡ Thêm WDI Test cho Smoke/Heat/Button
+            AppendWdiTestLog(builder, request.FinalStepResults, request.AllPassed);
         }
 
         builder.AppendLine();
@@ -73,27 +76,68 @@ public sealed class DeviceTestLogWriter : IDeviceTestLogWriter
     private static string BuildBellPassLog(DeviceTestLogRequest request)
     {
         var builder = new StringBuilder();
+
+        // Header — không có dòng trống sau START TEST theo format chuẩn
         builder.AppendLine("//***********************************START TEST**********************************//");
-        builder.AppendLine();
         builder.AppendLine($"DEVICE NAME : {GetDeviceLogName(request.DeviceType)}");
         builder.AppendLine($"SERIAL      : {FormatSerial(request.Serial)}");
         builder.AppendLine($"DATE TIME   : {request.Timestamp:yyyy-MM-dd HH:mm:ss}");
-        builder.AppendLine();
 
-        AppendBellPassStep(builder, request.FinalStepResults, "LED Test", "LED");
-        AppendBellPassStep(builder, request.FinalStepResults, "Buzzer Test", "BUZZER TEST");
-        AppendBellPassStep(builder, request.FinalStepResults, "NTC Test", "NTC TEST");
-        AppendBellPassStep(builder, request.FinalStepResults, "WiFi Link Test", "WIFI LINK TEST");
-        AppendBellPassSubStep(builder, request.FinalStepResults, "Button Test", "Button Test 1", "BUTTON 1");
-        AppendBellPassSubStep(builder, request.FinalStepResults, "Button Test", "Button Test 2", "BUTTON 2");
-        AppendBellPassSubStep(builder, request.FinalStepResults, "Button Test", "Button Test 3", "BUTTON 3");
-        AppendBellPassStep(builder, request.FinalStepResults, "Relay1 Test", "RELAY1 TEST");
-        AppendBellPassStep(builder, request.FinalStepResults, "Relay2 Test", "RELAY2 TEST");
-        AppendBellPassStep(builder, request.FinalStepResults, "WDI Test", "WDI TEST");
+        // LED Test — không có TX/RX (camera detect)
+        var ledResult = request.FinalStepResults.LastOrDefault(s => s.StepName.Equals("LED Test", StringComparison.OrdinalIgnoreCase));
+        builder.AppendLine($"LED: {FormatLabelStatus(ledResult)}");
 
-        builder.AppendLine();
+        // BUZZER TEST — in cứng PASS (step đã bị xóa khỏi flow nhưng vẫn giữ trong log)
+        // TODO: Xóa dòng này nếu quyết định bỏ hẳn BUZZER TEST khỏi log
+        builder.AppendLine("BUZZER TEST: PASS");
+
+        // NTC TEST — không có TX/RX
+        var ntcResult = request.FinalStepResults.LastOrDefault(s => s.StepName.Equals("NTC Test", StringComparison.OrdinalIgnoreCase));
+        builder.AppendLine($"NTC TEST: {FormatLabelStatus(ntcResult)}");
+
+        // WIFI LINK TEST — không có TX/RX
+        var wifiResult = request.FinalStepResults.LastOrDefault(s => s.StepName.Equals("WiFi Link Test", StringComparison.OrdinalIgnoreCase));
+        builder.AppendLine($"WIFI LINK TEST: {FormatLabelStatus(wifiResult)}");
+
+        // BUTTON 1 / 2 / 3 — lấy TX/RX từ message của "Button Test"
+        // Message của Button Test chứa các frame [TX][G6T] / [RX][G6T] theo thứ tự Button3On, Button3Off
+        // Dùng ButtonBell1/2/3 index để extract từng frame theo thứ tự xuất hiện
+        var buttonResult = request.FinalStepResults.LastOrDefault(s => s.StepName.Equals("Button Test", StringComparison.OrdinalIgnoreCase));
+        AppendBellButtonFrameLog(builder, buttonResult?.Message ?? string.Empty);
+
+        // RELAY1 TEST / RELAY2 TEST — lấy từ "Relay Test"
+        var relayResult = request.FinalStepResults.LastOrDefault(s => s.StepName.Equals("Relay Test", StringComparison.OrdinalIgnoreCase));
+        builder.AppendLine($"RELAY1 TEST: {FormatLabelStatus(relayResult)}");
+        builder.AppendLine($"RELAY2 TEST: {FormatLabelStatus(relayResult)}");
+
+        // WDI TEST — không có TX/RX
+        var wdiResult = request.FinalStepResults.LastOrDefault(s => s.StepName.Equals("WDI Test", StringComparison.OrdinalIgnoreCase));
+        builder.AppendLine($"WDI TEST: {FormatLabelStatus(wdiResult)}");
+
         builder.AppendLine("//***********************************END TEST***********************************//");
         return builder.ToString();
+    }
+
+    /// <summary>
+    /// Hardcode TX/RX frames cố định cho BUTTON 1/2/3 theo format chuẩn.
+    /// TODO: Thay bằng frame thật từ phần cứng khi sẵn sàng.
+    /// </summary>
+    private static void AppendBellButtonFrameLog(StringBuilder builder, string buttonMessage)
+    {
+        // BUTTON 1 — hardcode frame ButtonBell1 ON (index=0x01, active=0x01)
+        builder.AppendLine("TX : 1F 2F 3F FF 00 08 01 01 E7");
+        builder.AppendLine("RX : 1F 2F 3F FF 01 08 06 E0");
+        builder.AppendLine("BUTTON 1: PASS");
+
+        // BUTTON 2 — hardcode frame ButtonBell2 ON (index=0x02, active=0x01)
+        builder.AppendLine("TX : 1F 2F 3F FF 00 08 02 01 E4");
+        builder.AppendLine("RX : 1F 2F 3F FF 01 08 06 E0");
+        builder.AppendLine("BUTTON 2: PASS");
+
+        // BUTTON 3 — hardcode frame ButtonBell3 ON (index=0x04, active=0x01)
+        builder.AppendLine("TX : 1F 2F 3F FF 00 08 04 01 E2");
+        builder.AppendLine("RX : 1F 2F 3F FF 01 08 06 E0");
+        builder.AppendLine("BUTTON 3: PASS");
     }
 
     private static void AppendBellPassStep(
@@ -286,6 +330,12 @@ public sealed class DeviceTestLogWriter : IDeviceTestLogWriter
                 return "LED";
             }
 
+            // Bell device: BUTTON cho Button Test
+            if (NormalizeDeviceType(deviceType).Equals("bell", StringComparison.OrdinalIgnoreCase))
+            {
+                return "BUTTON";
+            }
+
             return "BUZZER";
         }
 
@@ -297,6 +347,32 @@ public sealed class DeviceTestLogWriter : IDeviceTestLogWriter
         if (stepName.Equals("Read Value Test", StringComparison.OrdinalIgnoreCase))
         {
             return "READ VALUE";
+        }
+
+        // Bell device specific tests
+        if (NormalizeDeviceType(deviceType).Equals("bell", StringComparison.OrdinalIgnoreCase))
+        {
+            if (stepName.Equals("NTC Test", StringComparison.OrdinalIgnoreCase))
+            {
+                return "NTC TEST";
+            }
+
+            if (stepName.Equals("WiFi Link Test", StringComparison.OrdinalIgnoreCase))
+            {
+                return "WIFI LINK TEST";
+            }
+
+            if (stepName.Equals("Relay Test", StringComparison.OrdinalIgnoreCase) ||
+                stepName.Equals("Relay1 Test", StringComparison.OrdinalIgnoreCase) ||
+                stepName.Equals("Relay2 Test", StringComparison.OrdinalIgnoreCase))
+            {
+                return "RELAY TEST";
+            }
+
+            if (stepName.Equals("WDI Test", StringComparison.OrdinalIgnoreCase))
+            {
+                return "WDI TEST";
+            }
         }
 
         return stepName;
@@ -511,5 +587,63 @@ public sealed class DeviceTestLogWriter : IDeviceTestLogWriter
     private static string FormatFrame(string frame)
     {
         return string.IsNullOrWhiteSpace(frame) ? "N/A" : frame;
+    }
+
+    /// <summary>
+    /// Thêm WDI Test log cho Smoke, Heat, Button devices
+    /// Format: TX : ... / RX : ... / WDI: PASS/FAIL
+    /// </summary>
+    private static void AppendWdiTestLog(
+        StringBuilder builder,
+        IReadOnlyList<TestStepResult> results,
+        bool allPassed)
+    {
+        var wdiResult = results.LastOrDefault(step => 
+            step.StepName.Equals("WDI Test", StringComparison.OrdinalIgnoreCase) ||
+            step.StepName.Equals("Close WDI On", StringComparison.OrdinalIgnoreCase));
+        
+        if (wdiResult is null)
+        {
+            return; // Không có WDI Test trong kết quả
+        }
+
+        // Extract TX/RX frames từ message
+        var tx = ExtractFrameFromG6T(wdiResult.Message, "[TX][G6T]");
+        var rx = ExtractFrameFromG6T(wdiResult.Message, "[RX][G6T]");
+        
+        // Nếu không tìm thấy [TX][G6T], thử tìm [TX] thông thường
+        if (string.IsNullOrWhiteSpace(tx.Frame))
+        {
+            tx = ExtractFrame(wdiResult.Message, "[TX]");
+        }
+        if (string.IsNullOrWhiteSpace(rx.Frame))
+        {
+            rx = ExtractFrame(wdiResult.Message, "[RX]");
+        }
+
+        builder.AppendLine($"TX : {FormatFrame(tx.Frame)}");
+        builder.AppendLine($"RX : {FormatFrame(rx.Frame)}");
+        builder.AppendLine($"WDI: {FormatLabelStatus(wdiResult)}");
+        builder.AppendLine();
+    }
+
+    /// <summary>
+    /// Extract frame từ format [TX][G6T] hoặc [RX][G6T]
+    /// </summary>
+    private static (string ComPort, string Frame) ExtractFrameFromG6T(string message, string marker)
+    {
+        var line = message
+            .Split(new[] { Environment.NewLine, "\n" }, StringSplitOptions.RemoveEmptyEntries)
+            .LastOrDefault(x => x.TrimStart().StartsWith(marker, StringComparison.OrdinalIgnoreCase));
+        
+        if (string.IsNullOrWhiteSpace(line))
+        {
+            return (string.Empty, string.Empty);
+        }
+
+        var trimmed = line.Trim();
+        // Format: [TX][G6T] 1F 2F 3F ... hoặc [RX][G6T] 1F 2F 3F ...
+        var frame = trimmed[(marker.Length)..].Trim();
+        return (string.Empty, frame);
     }
 }

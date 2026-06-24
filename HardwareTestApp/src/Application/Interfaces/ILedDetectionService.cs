@@ -53,4 +53,16 @@ public interface ILedDetectionService
         TimeSpan pollDelay,
         IProgress<string>? progress,
         CancellationToken ct = default);
+
+    /// <summary>
+    /// WDI Test cho Smoke/Heat: chụp baseline (LED tắt), gửi WDI ON, detect LED sequence đỏ → xanh
+    /// bằng cách so sánh delta brightness so với baseline để lọc màu nền.
+    /// </summary>
+    Task<TestStepResult> DetectSmokeHeatWdiSequenceAsync(
+        RoiRegion roi,
+        string deviceType,
+        TimeSpan timeout,
+        TimeSpan pollDelay,
+        IProgress<string>? progress,
+        CancellationToken ct = default);
 }

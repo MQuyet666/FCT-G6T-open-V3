@@ -13,5 +13,7 @@ public enum G6TCommandId : byte
     RelayOutput = 0x08,
     ReadInputStatus = 0x09,
     ReadSensorSignal = 0x0A,
+    Button3On = 0x0B, // bật 3 button cùng 1 lúc
+    Button3Off = 0x0C, // tắt 3 buttn cùng 1 lúc 
 }
 

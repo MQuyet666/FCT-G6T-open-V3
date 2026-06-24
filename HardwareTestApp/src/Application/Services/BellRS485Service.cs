@@ -63,7 +63,7 @@ public class BellRS485Service : IDisposable
                     DataBits = 8,
                     Parity = Parity.None,
                     StopBits = StopBits.One,
-                    ReadTimeout = 3000,
+                    ReadTimeout = 10000, // Tăng lên 10s cho relay_on/relay_off (Gateway phản hồi rất chậm)
                     WriteTimeout = 1000
                 };
 
@@ -360,7 +360,34 @@ public class BellRS485Service : IDisposable
             $"Relay On Test {context}",
             "relay_on",
             progress,
-            ct).ConfigureAwait(false);
+            ct,
+            readTimeoutMs: 20000).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Gui relay_on (0x16) KHONG doc response — Gateway khong gui ACK cho lenh nay.
+    /// Dung ket hop voi kiem tra Input2/3 de verify relay da bat.
+    /// </summary>
+    public Task SendRelayOnNoAckAsync(IProgress<string>? progress = null, CancellationToken ct = default)
+    {
+        EnsureConnected();
+        EnsureHandshaked();
+
+        progress?.Report("[STEP] RS485 relay_on: gui RUN_SINGLE_TEST relay_on (0x16), khong doc ACK");
+
+        var frame = FRAME_HEADER.Concat(new byte[] { 0x05, 0xC0, (byte)Gl302AProductionTestId.RelayOn }).ToArray();
+        var crc = CalculateCrc16(frame);
+        var txFrame = frame.Concat(new[] { (byte)(crc & 0xFF), (byte)(crc >> 8) }).ToArray();
+
+        progress?.Report($"[TX][RS485] {BitConverter.ToString(txFrame).Replace("-", " ")}");
+
+        lock (_lock)
+        {
+            _serialPort!.DiscardInBuffer();
+            _serialPort.Write(txFrame, 0, txFrame.Length);
+        }
+
+        return Task.CompletedTask;
     }
 
     /// <summary>
@@ -377,6 +404,31 @@ public class BellRS485Service : IDisposable
             "relay_off",
             progress,
             ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Gui relay_off (0x17) KHONG doc response — bo ACK, chi delay 0.5s.
+    /// </summary>
+    public Task SendRelayOffNoAckAsync(IProgress<string>? progress = null, CancellationToken ct = default)
+    {
+        EnsureConnected();
+        EnsureHandshaked();
+
+        progress?.Report("[STEP] RS485 relay_off: gui RUN_SINGLE_TEST relay_off (0x17), khong doc ACK");
+
+        var frame = FRAME_HEADER.Concat(new byte[] { 0x05, 0xC0, (byte)Gl302AProductionTestId.RelayOff }).ToArray();
+        var crc = CalculateCrc16(frame);
+        var txFrame = frame.Concat(new[] { (byte)(crc & 0xFF), (byte)(crc >> 8) }).ToArray();
+
+        progress?.Report($"[TX][RS485] {BitConverter.ToString(txFrame).Replace("-", " ")}");
+
+        lock (_lock)
+        {
+            _serialPort!.DiscardInBuffer();
+            _serialPort.Write(txFrame, 0, txFrame.Length);
+        }
+
+        return Task.CompletedTask;
     }
 
     /// <summary>
@@ -410,7 +462,8 @@ public class BellRS485Service : IDisposable
         string testName,
         IProgress<string>? progress,
         CancellationToken ct,
-        Gl302ATestResultStatus expectedStatus = Gl302ATestResultStatus.Pass)
+        Gl302ATestResultStatus expectedStatus = Gl302ATestResultStatus.Pass,
+        int readTimeoutMs = 0)
     {
         EnsureConnected();
         EnsureHandshaked();
@@ -432,7 +485,10 @@ public class BellRS485Service : IDisposable
 
         await Task.Delay(200, ct).ConfigureAwait(false);
 
-        var rxFrame = ReadFrame(19, progress);
+        // Dùng readTimeoutMs nếu được truyền vào (ví dụ relay_on cần 20s), ngược lại dùng ReadTimeout mặc định
+        var rxFrame = readTimeoutMs > 0
+            ? ReadFrame(19, readTimeoutMs, progress)
+            : ReadFrame(19, progress);
         progress?.Report($"[RX][RS485] {BitConverter.ToString(rxFrame).Replace("-", " ")}");
 
         if (rxFrame.Length < 7)
@@ -713,6 +769,86 @@ public class BellRS485Service : IDisposable
     }
 
     /// <summary>
+    /// Gửi certificate (CA/Client/Key) cho Gateway qua RS485
+    /// Function Code: 0x0A (SetCertificate)
+    /// </summary>
+    /// <param name="certType">Loại certificate: "ca", "client", "key"</param>
+    /// <param name="certContent">Nội dung certificate (PEM format)</param>
+    public async Task<bool> SetCertificateAsync(string certType, string certContent, IProgress<string>? progress = null, CancellationToken ct = default)
+    {
+        EnsureConnected();
+        EnsureHandshaked();
+
+        if (string.IsNullOrWhiteSpace(certContent))
+        {
+            progress?.Report($"[WARN] SetCertificate '{certType}' - Cert content is empty, skipping");
+            return true; // Không coi là lỗi nếu cert rỗng
+        }
+
+        progress?.Report($"[STEP] RS485 Set Certificate: Type='{certType}', Size={certContent.Length} bytes");
+
+        // Validate cert type
+        var normalizedType = certType.ToLowerInvariant();
+        if (normalizedType != "ca" && normalizedType != "client" && normalizedType != "key")
+        {
+            throw new ArgumentException($"Invalid cert type: {certType}. Must be 'ca', 'client', or 'key'");
+        }
+
+        // Certificate thường rất dài (~1.5KB), cần split thành chunks
+        const int maxChunkSize = 240; // 256 - header(4) - cmd(2) - func(1) - chunk_info(3) - crc(2) = 244, dùng 240 cho an toàn
+        var certBytes = Encoding.ASCII.GetBytes(certContent);
+        var totalChunks = (certBytes.Length + maxChunkSize - 1) / maxChunkSize;
+
+        progress?.Report($"[INFO] Certificate sẽ được gửi qua {totalChunks} chunks");
+
+        for (int chunkIndex = 0; chunkIndex < totalChunks; chunkIndex++)
+        {
+            var offset = chunkIndex * maxChunkSize;
+            var chunkSize = Math.Min(maxChunkSize, certBytes.Length - offset);
+            var chunkData = new byte[chunkSize];
+            Array.Copy(certBytes, offset, chunkData, 0, chunkSize);
+
+            // Payload: type(1 byte) | chunk_index(1 byte) | total_chunks(1 byte) | chunk_data
+            var payload = new[] { (byte)normalizedType[0], (byte)chunkIndex, (byte)totalChunks }
+                .Concat(chunkData)
+                .ToArray();
+
+            // Build frame: 1F 2F 3F FF 05 0A [payload] [CRC]
+            //                              ↑ Function code 0x0A (SetCertificate)
+            var frame = FRAME_HEADER.Concat(new byte[] { 0x05, 0x0A }).Concat(payload).ToArray();
+            var crc = CalculateCrc16(frame);
+            var txFrame = frame.Concat(new[] { (byte)(crc & 0xFF), (byte)(crc >> 8) }).ToArray();
+
+            progress?.Report($"[TX][RS485] Chunk {chunkIndex + 1}/{totalChunks}: {BitConverter.ToString(txFrame.Take(20).ToArray()).Replace("-", " ")}... (total {txFrame.Length} bytes)");
+
+            lock (_lock)
+            {
+                _serialPort!.DiscardInBuffer();
+                _serialPort.Write(txFrame, 0, txFrame.Length);
+            }
+
+            // Chờ RETURN (cert lớn, gateway cần thời gian xử lý)
+            await Task.Delay(300, ct);
+
+            var rxFrame = ReadFrame(7, progress);
+            progress?.Report($"[RX][RS485] Chunk {chunkIndex + 1}/{totalChunks}: {BitConverter.ToString(rxFrame).Replace("-", " ")}");
+
+            var status = rxFrame[3];
+            if (status != 0x00)
+            {
+                var message = $"[ACK][FAIL] Set Certificate '{certType}' Chunk {chunkIndex + 1}/{totalChunks} - Gateway trả lỗi (Status=0x{status:X2})";
+                progress?.Report(message);
+                return false;
+            }
+
+            progress?.Report($"[ACK][PASS] Chunk {chunkIndex + 1}/{totalChunks} OK");
+        }
+
+        progress?.Report($"[ACK][PASS] Set Certificate '{certType}' - Hoàn thành {totalChunks} chunks");
+        return true;
+    }
+
+    /// <summary>
     /// Cấu hình Server/MQTT cho Gateway
     /// </summary>
     public async Task<bool> SetServerInfoAsync(string uri, string? username = null, string? password = null, IProgress<string>? progress = null, CancellationToken ct = default)
@@ -772,12 +908,19 @@ public class BellRS485Service : IDisposable
     /// Đọc frame từ serial port
     /// </summary>
     private byte[] ReadFrame(int minimumBytes, IProgress<string>? progress = null)
+        => ReadFrame(minimumBytes, _serialPort!.ReadTimeout, progress);
+
+    /// <summary>
+    /// Đọc frame từ serial port với custom timeout (ms).
+    /// </summary>
+    private byte[] ReadFrame(int minimumBytes, int timeoutMs, IProgress<string>? progress = null)
     {
         lock (_lock)
         {
             var port = _serialPort!;
             var buffer = new List<byte>();
-            var deadline = DateTime.UtcNow.AddMilliseconds(Math.Max(100, port.ReadTimeout));
+            var deadline = DateTime.UtcNow.AddMilliseconds(Math.Max(100, timeoutMs));
+
             DateTime? lastReadAt = null;
             var idleTimeout = TimeSpan.FromMilliseconds(40);
             while (DateTime.UtcNow < deadline)

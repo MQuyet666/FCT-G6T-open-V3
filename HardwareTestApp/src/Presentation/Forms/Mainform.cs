@@ -42,11 +42,11 @@ namespace FCT.G6T.Presentation.Forms
         private CancellationTokenSource? _testCts;
         private readonly System.Windows.Forms.Timer _comPortRefreshTimer = new();
         private bool _isButtonBell2On = false; // 🆕 Toggle state cho Button2
+        private bool _isRfpFlashEnabled = false; // 🆕 Toggle state cho RFP Flash Automation
 
         private const int WmDeviceChange = 0x0219;
         private const int DbtDeviceArrival = 0x8000;
         private const int DbtDeviceRemoveComplete = 0x8004;
-        private static readonly bool EnableSmokeHeatRfpFlashAutomation = false;
 
         private enum TestFlowStatus
         {
@@ -280,20 +280,27 @@ namespace FCT.G6T.Presentation.Forms
                 }
 
                 // ========================================
-                // RFP FLASH AUTOMATION (Smoke, Heat only). Button uses the normal start sequence.
+                // RFP FLASH AUTOMATION (Smoke, Heat, Button) - controlled by button8 toggle
                 // ========================================
-                if (EnableSmokeHeatRfpFlashAutomation && (_currentDeviceType is "smoke" or "heat"))
+                if (_isRfpFlashEnabled && (_currentDeviceType is "smoke" or "heat" or "button"))
                 {
                     AppendLog($"[RFP-FLASH] Bắt đầu nạp code RFP cho {_currentDeviceType}...");
 
                     var roi1 = ToRoiRegion(_cameraPreview.GetRoi1SourceRect());
+                    IReadOnlyList<RoiRegion>? buttonRoisForFlash = null;
+                    
+                    if (_currentDeviceType.Equals("button", StringComparison.OrdinalIgnoreCase))
+                    {
+                        buttonRoisForFlash = _cameraPreview.GetButtonRoiSourceRects().Select(ToRoiRegion).ToList();
+                    }
+
                     var progress = new Progress<string>(HandleProgressLog);
 
                     var flashResult = await _rfpFlashService.FlashAndVerifyAsync(
                         _currentDeviceType,
                         g6tComPort,
                         roi1,
-                        buttonRois: null,
+                        buttonRoisForFlash,
                         progress,
                         ct).ConfigureAwait(true);
 
@@ -325,26 +332,29 @@ namespace FCT.G6T.Presentation.Forms
                     var rfpFlashResults = new List<TestStepResult> { ledTestResult };
 
                     // ========================================
-                    // Run post-flash tests:
-                    //   Smoke/Heat -> RunAfterFlashAsync (TestButton 0x02 + UART + Calib + Lora + ReadValue)
+                    // Run post-flash tests WITH FULL FLOW (same as RunStartSequenceAsync but skip LED Test):
+                    //   UART On → Calib Set ON → Write Serial/QR → Lora Test → Read Value → UART/Calib Off → Button Test → WDI Test
                     // ========================================
-                    var progressForButton = new Progress<string>(HandleProgressLog);
+                    var progressForFullFlow = new Progress<string>(HandleProgressLog);
 
-                    // Bell device không support RunAfterFlashAsync
+                    // Bell device không support RFP Flash Automation
                     if (IsBellDevice)
                     {
                         AppendLog("[ERROR] Bell device khong ho tro RFP Flash Automation.");
                         return;
                     }
 
-                    var buttonLoraResults = await ActiveDeviceTestService.RunAfterFlashAsync(
+                    var fullFlowResults = await ActiveDeviceTestService.RunAfterRfpFlashAsync(
                         g6tComPort,
                         detectorComPort,
+                        roi1,
                         _currentDeviceType,
-                        progressForButton,
-                        ct).ConfigureAwait(true);
+                        buttonRoisForFlash,
+                        progressForFullFlow,
+                        ct,
+                        txtSerial.Text).ConfigureAwait(true);
 
-                    var rfpAllStepResults = rfpFlashResults.Concat(buttonLoraResults).ToList();
+                    var rfpAllStepResults = rfpFlashResults.Concat(fullFlowResults).ToList();
                     var rfpFinalStepResults = rfpAllStepResults
                         .GroupBy(step => step.StepName, StringComparer.OrdinalIgnoreCase)
                         .Select(group => group.Last())
@@ -463,6 +473,12 @@ namespace FCT.G6T.Presentation.Forms
                     .GroupBy(step => step.StepName, StringComparer.OrdinalIgnoreCase)
                     .Select(group => group.Last())
                     .ToList();
+
+                // Log tất cả step để debug khi FAIL
+                foreach (var step in finalStepResults)
+                {
+                    AppendLog($"[STEP-RESULT] {step.StepName}: {(step.IsPassed ? "PASS" : "FAIL")}");
+                }
 
                 var allPassed = finalStepResults.All(step => step.IsPassed);
                 if (!allPassed)
@@ -1277,6 +1293,19 @@ namespace FCT.G6T.Presentation.Forms
                 SetTestFailed("Read Value Test");
             }
 
+            // WDI Test - for Smoke/Heat/Button
+            if (message.Contains("WDI Test", StringComparison.OrdinalIgnoreCase) &&
+                message.Contains("[ACK][PASS]", StringComparison.OrdinalIgnoreCase))
+            {
+                SetTestPassed("WDI Test");
+            }
+
+            if (message.Contains("WDI Test", StringComparison.OrdinalIgnoreCase) &&
+                message.Contains("[ACK][FAIL]", StringComparison.OrdinalIgnoreCase))
+            {
+                SetTestFailed("WDI Test");
+            }
+
             // ========================================
             // PRIORITY 2: Cập nhật trạng thái RUNNING dựa trên [SENDING] hoặc [WAITING]
             // CHỈ set RUNNING nếu message KHÔNG PHẢI là kết quả cuối cùng (không có [ACK])
@@ -1341,7 +1370,7 @@ namespace FCT.G6T.Presentation.Forms
                 UpdateBellTestStepIndicator(message, "Time Valid");
                 UpdateBellTestStepIndicator(message, "Buzzer Self Test");
                 UpdateBellTestStepIndicator(message, "LED Test");
-                UpdateBellTestStepIndicator(message, "Buzzer Test");
+                // UpdateBellTestStepIndicator(message, "Buzzer Test"); // ❌ REMOVED - TC_BELL_02 đã bị xóa
                 UpdateBellTestStepIndicator(message, "Relay Self Test");
                 UpdateBellTestStepIndicator(message, "Button Idle");
                 UpdateBellTestStepIndicator(message, "Power Source");
@@ -1350,6 +1379,8 @@ namespace FCT.G6T.Presentation.Forms
                 UpdateBellButtonStepIndicator(message, "Button Test 1", "Button 1");
                 UpdateBellButtonStepIndicator(message, "Button Test 2", "Button 2");
                 UpdateBellButtonStepIndicator(message, "Button Test 3", "Button 3");
+                UpdateBellTestStepIndicator(message, "Button Test"); // 🆕 Unified Button Test
+                UpdateBellTestStepIndicator(message, "Relay Test"); // 🆕 Main Relay Test (TC_BELL_08)
                 UpdateBellTestStepIndicator(message, "Relay1 Test");
                 UpdateBellTestStepIndicator(message, "Relay2 Test");
                 UpdateBellTestStepIndicator(message, "WDI Test");
@@ -2222,15 +2253,16 @@ namespace FCT.G6T.Presentation.Forms
                 SetDeviceSelectionEnabled(false);
 
                 AppendLog($"[FLASH] Bat dau nap code qua {flashComPort}.");
+                AppendLog("[FLASH] Erase flash truoc khi nap code...");
                 var request = new FirmwareProgrammingRequest
                 {
                     DeviceType = _currentDeviceType,
                     FirmwarePath = flashArgsPath,
                     ProgrammerType = ProgrammerType.UartBootloader,
                     PortOrProbeId = flashComPort,
-                    EraseBeforeProgram = false,
-                    VerifyAfterProgram = true,
-                    ResetAfterProgram = true,
+                    EraseBeforeProgram = true,  // ✅ Xóa flash trước khi nạp
+                    VerifyAfterProgram = false, // ⚠️ Skip verify với ESPToolSharp (conflict với reset)
+                    ResetAfterProgram = true,   // ✅ Reset sau khi flash
                 };
 
                 var progress = new Progress<FirmwareProgrammingProgress>(item =>
@@ -2326,6 +2358,27 @@ namespace FCT.G6T.Presentation.Forms
         private void pnlCamera_Paint_1(object sender, PaintEventArgs e)
         {
 
+        }
+
+        // ================= BUTTON 8: RFP FLASH TOGGLE =================
+        private void button8_Click(object sender, EventArgs e)
+        {
+            // Toggle RFP Flash Automation state
+            _isRfpFlashEnabled = !_isRfpFlashEnabled;
+
+            // Update button appearance based on state
+            if (_isRfpFlashEnabled)
+            {
+                button8.BackColor = Color.LimeGreen;
+                button8.Text = "RFP Flash (ON)";
+                AppendLog("[RFP] RFP Flash Automation đã BẬT - Sẽ nạp code tự động trước khi test.");
+            }
+            else
+            {
+                button8.BackColor = SystemColors.Control;
+                button8.Text = "RFP Flash (OFF)";
+                AppendLog("[RFP] RFP Flash Automation đã TẮT - Sẽ chạy flow test bình thường.");
+            }
         }
     }
 }

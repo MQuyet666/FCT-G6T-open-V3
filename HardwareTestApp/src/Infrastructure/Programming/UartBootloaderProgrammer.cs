@@ -26,11 +26,47 @@ public sealed class UartBootloaderProgrammer : IFirmwareProgrammer
         try
         {
             ValidateRequest(request);
-            var firmware = await LoadFirmwareFromFlashArgsAsync(request.FirmwarePath, logLines, ct).ConfigureAwait(false);
-
+            
             using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeoutCts.CancelAfter(FlashTimeout);
 
+            // ⚠️ CRITICAL: Try esptool.py first (more reliable, has auto-reset)
+            var esptoolPath = FindEsptoolExecutable();
+            if (esptoolPath != null)
+            {
+                logLines.Add($"Using esptool: {esptoolPath}");
+                return await FlashWithEsptoolCliAsync(request, esptoolPath, progress, logLines, timeoutCts.Token).ConfigureAwait(false);
+            }
+            
+            // Fallback to ESPToolSharp (no auto-reset, will fail on 2nd flash)
+            logLines.Add("==================================================");
+            logLines.Add("WARN: esptool.py NOT FOUND!");
+            logLines.Add("ESPToolSharp will be used but CANNOT auto-reset ESP32.");
+            logLines.Add("");
+            logLines.Add("⚠️ TRUOC KHI FLASH, HAY RESET ESP32 VAO BOOTLOADER:");
+            logLines.Add("  1. Nhan giu nut BOOT tren ESP32");
+            logLines.Add("  2. Nhan nut RESET (giu BOOT)");
+            logLines.Add("  3. Tha nut BOOT");
+            logLines.Add("  4. Doi 5 giay truoc khi flash tu dong bat dau...");
+            logLines.Add("");
+            logLines.Add("Hoac cai esptool de tu dong:");
+            logLines.Add("  pip install esptool");
+            logLines.Add("==================================================");
+            logLines.Add("");
+            
+            // Show warning to user via progress
+            Report(progress, "flash", "⚠️ RESET ESP32 VAO BOOTLOADER! (xem log)", 0);
+            
+            // Give user time to manually reset ESP32 into bootloader
+            for (int i = 5; i > 0; i--)
+            {
+                Report(progress, "flash", $"Doi {i}s de reset ESP32 vao bootloader...", 0);
+                await Task.Delay(1000, timeoutCts.Token).ConfigureAwait(false);
+            }
+            
+            Report(progress, "flash", "Bat dau flash...", 0);
+            
+            var firmware = await LoadFirmwareFromFlashArgsAsync(request.FirmwarePath, logLines, timeoutCts.Token).ConfigureAwait(false);
             await FlashWithEspToolSharpAsync(request, firmware, progress, logLines, timeoutCts.Token).ConfigureAwait(false);
 
             return BuildResult(request, true, "Flash firmware thanh cong.", logLines);
@@ -73,8 +109,175 @@ public sealed class UartBootloaderProgrammer : IFirmwareProgrammer
         catch (Exception ex) when (IsEspToolSharpException(ex))
         {
             logLines.Add($"ERROR: {ex.Message}");
+            
+            // If error is "Response didnt match", provide helpful guidance
+            if (ex.Message.Contains("Response didnt match", StringComparison.OrdinalIgnoreCase))
+            {
+                logLines.Add("");
+                logLines.Add("==================================================");
+                logLines.Add("LOI: Khong the vao bootloader mode!");
+                logLines.Add("NGUYEN NHAN: ESP32 dang chay app, khong o bootloader.");
+                logLines.Add("");
+                logLines.Add("GIAI PHAP 1 (KHONG LAU CUNG):");
+                logLines.Add("  1. Cai esptool.py: pip install esptool");
+                logLines.Add("  2. Khoi dong lai app");
+                logLines.Add("  -> esptool.py co auto-reset, khong can reset thu cong");
+                logLines.Add("");
+                logLines.Add("GIAI PHAP 2 (TAM THOI):");
+                logLines.Add("  1. Nhan giu nut BOOT tren ESP32");
+                logLines.Add("  2. Nhan nut RESET (giu BOOT)");
+                logLines.Add("  3. Tha nut BOOT");
+                logLines.Add("  4. Bam flash lai");
+                logLines.Add("==================================================");
+            }
+            
             return BuildResult(request, false, ex.Message, logLines);
         }
+    }
+
+    /// <summary>
+    /// Flash firmware using esptool.py CLI (subprocess).
+    /// This is more reliable than ESPToolSharp because:
+    /// 1. Has built-in auto-reset (DTR/RTS toggle)
+    /// 2. Handles all ESP32 variants properly
+    /// 3. More mature and tested
+    /// </summary>
+    private static async Task<FirmwareProgrammingResult> FlashWithEsptoolCliAsync(
+        FirmwareProgrammingRequest request,
+        string esptoolPath,
+        IProgress<FirmwareProgrammingProgress>? progress,
+        List<string> logLines,
+        CancellationToken ct)
+    {
+        var flashArgsFullPath = Path.GetFullPath(request.FirmwarePath);
+        var workingDir = Path.GetDirectoryName(flashArgsFullPath) ?? Environment.CurrentDirectory;
+
+        // Build esptool command
+        var args = $"--chip esp32s3 -p {request.PortOrProbeId} -b {FlashBaudRate}";
+        
+        if (!request.VerifyAfterProgram)
+        {
+            args += " --no-stub"; // Faster but no verify
+        }
+        
+        // ⚠️ SKIP SEPARATE ERASE for ESP32-S3
+        // ESP32-S3 ROM bootloader does not support erase_flash command
+        // write_flash will automatically erase sectors before writing
+        if (request.EraseBeforeProgram)
+        {
+            logLines.Add("INFO: ESP32-S3 will auto-erase sectors during write_flash (no separate erase needed).");
+        }
+        
+        // Write flash with @flash_args.txt
+        args += $" write_flash @\"{Path.GetFileName(flashArgsFullPath)}\"";
+        logLines.Add($"CMD: {esptoolPath} {args}");
+        logLines.Add($"CWD: {workingDir}");
+        
+        Report(progress, "write_flash", "Writing firmware...", 10);
+        var exitCode = await RunEsptoolProcessAsync(esptoolPath, args, workingDir, progress, logLines, ct).ConfigureAwait(false);
+        
+        if (exitCode != 0)
+        {
+            return BuildResult(request, false, "Flash FAIL.", logLines);
+        }
+        
+        if (request.ResetAfterProgram)
+        {
+            // esptool already reset after write_flash
+            logLines.Add("Device reset by esptool.");
+        }
+        
+        Report(progress, "flash", "Done", 100);
+        return BuildResult(request, true, "Flash firmware thanh cong.", logLines);
+    }
+
+    /// <summary>
+    /// Run esptool process and capture output with progress tracking.
+    /// </summary>
+    private static async Task<int> RunEsptoolProcessAsync(
+        string esptoolPath,
+        string args,
+        string workingDir,
+        IProgress<FirmwareProgrammingProgress>? progress,
+        List<string> logLines,
+        CancellationToken ct)
+    {
+        using var process = new Process();
+        process.StartInfo = new ProcessStartInfo
+        {
+            FileName = esptoolPath,
+            Arguments = args,
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            CreateNoWindow = true,
+            WorkingDirectory = workingDir,
+        };
+
+        var outputLines = new List<string>();
+        var errorLines = new List<string>();
+
+        // ⚠️ CRITICAL: Use DataReceived events to avoid deadlock
+        process.OutputDataReceived += (sender, e) =>
+        {
+            if (e.Data == null) return;
+            
+            outputLines.Add(e.Data);
+            
+            // Parse progress from esptool output
+            // Format: "Writing at 0x001a6858... [=====>  ] 99.5% 966656/971268 bytes..."
+            if (e.Data.Contains("Writing at 0x", StringComparison.OrdinalIgnoreCase))
+            {
+                // Match percentage after progress bar: "] XX.X%" or "] XX%"
+                // Pattern: Find "]" followed by spaces, then digits with optional decimal, then "%"
+                var match = System.Text.RegularExpressions.Regex.Match(e.Data, @"\]\s+(\d+)(?:\.\d+)?%");
+                if (match.Success && int.TryParse(match.Groups[1].Value, out var percent))
+                {
+                    Report(progress, "write_flash", $"Writing firmware {percent}%", 10 + (int)(percent * 0.85));
+                }
+            }
+            else if (e.Data.Contains("Compressed", StringComparison.OrdinalIgnoreCase))
+            {
+                Report(progress, "write_flash", "Compressing firmware...", 5);
+            }
+            else if (e.Data.Contains("Hash of data verified", StringComparison.OrdinalIgnoreCase))
+            {
+                Report(progress, "verify", "Hash of data verified", 98);
+            }
+            else if (e.Data.Contains("Hard resetting", StringComparison.OrdinalIgnoreCase))
+            {
+                Report(progress, "flash", "Hard resetting device...", 99);
+            }
+        };
+
+        process.ErrorDataReceived += (sender, e) =>
+        {
+            if (e.Data != null)
+            {
+                errorLines.Add(e.Data);
+            }
+        };
+
+        process.Start();
+        process.BeginOutputReadLine();
+        process.BeginErrorReadLine();
+
+        await process.WaitForExitAsync(ct).ConfigureAwait(false);
+
+        // Log output (last 30 lines to avoid spam)
+        foreach (var line in outputLines.TakeLast(30))
+        {
+            if (!string.IsNullOrWhiteSpace(line))
+                logLines.Add($"[ESPTOOL] {line}");
+        }
+        
+        foreach (var line in errorLines.TakeLast(10))
+        {
+            if (!string.IsNullOrWhiteSpace(line))
+                logLines.Add($"[ESPTOOL][ERR] {line}");
+        }
+
+        return process.ExitCode;
     }
 
     private static void ValidateRequest(FirmwareProgrammingRequest request)
@@ -157,11 +360,21 @@ public sealed class UartBootloaderProgrammer : IFirmwareProgrammer
         Report(progress, "flash", "Open Flash COM", 0);
         logLines.Add($"Open {request.PortOrProbeId} @ {InitialBaudRate}");
         toolbox.OpenSerial(communicator, request.PortOrProbeId, InitialBaudRate);
+        
+        // ⚠️ CRITICAL: Delay after opening to let port stabilize
+        await Task.Delay(200, ct).ConfigureAwait(false);
+        
+        // ⚠️ AUTO RESET INTO BOOTLOADER: Toggle DTR/RTS like esptool.py does
+        // This forces ESP32 to reset into bootloader mode even if app is running
+        logLines.Add("Auto-reset sequence: forcing ESP32 into bootloader mode...");
+        await AutoResetIntoBootloaderAsync(communicator, logLines, ct).ConfigureAwait(false);
 
         try
         {
             Report(progress, "flash", "Start bootloader", 0);
+            logLines.Add("Starting bootloader communication...");
             var bootloader = await toolbox.StartBootloaderAsync(communicator, ct).ConfigureAwait(false);
+            logLines.Add("Bootloader started successfully.");
 
             var detectedChip = await toolbox.DetectChipTypeAsync(bootloader, ct).ConfigureAwait(false);
             logLines.Add($"Detected chip: {detectedChip}");
@@ -197,6 +410,20 @@ public sealed class UartBootloaderProgrammer : IFirmwareProgrammer
             {
                 Report(progress, "verify", "Verifying written data...", 95);
                 logLines.Add("Verifying written data...");
+                
+                // ⚠️ CRITICAL: Close serial port BEFORE verification
+                // Verification may spawn esptool subprocess which needs exclusive port access
+                try
+                {
+                    logLines.Add("Closing serial for verification...");
+                    toolbox.CloseSerial(communicator);
+                    await Task.Delay(500).ConfigureAwait(false); // Let OS release port
+                }
+                catch (Exception ex)
+                {
+                    logLines.Add($"WARN: Error pre-closing serial: {ex.Message}");
+                }
+                
                 var verifyPassed = await VerifyFirmwareAsync(
                     request.PortOrProbeId, request.FirmwarePath, logLines, progress, ct).ConfigureAwait(false);
                 if (!verifyPassed)
@@ -205,19 +432,44 @@ public sealed class UartBootloaderProgrammer : IFirmwareProgrammer
                 }
                 logLines.Add("Hash of data verified.");
                 Report(progress, "verify", "Hash of data verified.", 98);
+                
+                // Port already closed, skip reset and report done
+                Report(progress, "flash", "Done", 100);
+                return; // Exit early - port already closed
             }
 
             if (request.ResetAfterProgram)
             {
                 Report(progress, "flash", "Reset device", 100);
                 await toolbox.ResetDeviceAsync(communicator, ct).ConfigureAwait(false);
+                
+                // ⚠️ CRITICAL: Delay after reset to allow device to boot
+                // Without this, closing serial immediately can cause hang
+                logLines.Add("Wait for device reset to complete...");
+                await Task.Delay(1000, ct).ConfigureAwait(false);
             }
 
             Report(progress, "flash", "Done", 100);
         }
         finally
         {
-            toolbox.CloseSerial(communicator);
+            // ⚠️ CRITICAL: Ensure serial is closed even on exception
+            // May already be closed if verify was performed
+            try
+            {
+                logLines.Add("Finally: Ensuring serial port is closed...");
+                toolbox.CloseSerial(communicator);
+                
+                // Additional delay to ensure port is fully released by OS
+                await Task.Delay(500).ConfigureAwait(false);
+                logLines.Add("Serial port closed successfully.");
+            }
+            catch (Exception ex)
+            {
+                // Port may already be closed - this is OK
+                logLines.Add($"Finally: Serial close status: {ex.Message}");
+                // Don't rethrow - we're in finally block
+            }
         }
     }
 
@@ -502,5 +754,64 @@ public sealed class UartBootloaderProgrammer : IFirmwareProgrammer
             Message = message,
             LogLines = logLines.ToArray(),
         };
+    }
+
+    /// <summary>
+    /// Auto-reset ESP32 into bootloader mode by toggling DTR/RTS pins.
+    /// This mimics esptool.py's auto-reset behavior.
+    /// 
+    /// Sequence (for ESP32 with DTR->GPIO0, RTS->EN):
+    /// 1. DTR=0, RTS=1 → GPIO0=HIGH, EN=LOW (reset asserted)
+    /// 2. DTR=1, RTS=0 → GPIO0=LOW, EN=HIGH (boot mode, reset released)
+    /// 3. DTR=0, RTS=0 → GPIO0=HIGH, EN=HIGH (normal mode)
+    /// </summary>
+    private static async Task AutoResetIntoBootloaderAsync(
+        object communicator,
+        List<string> logLines,
+        CancellationToken ct)
+    {
+        try
+        {
+            // Access underlying SerialPort to control DTR/RTS
+            // ESPToolSharp's communicator should expose the SerialPort
+            var serialPortProperty = communicator.GetType().GetProperty("SerialPort", 
+                System.Reflection.BindingFlags.Public | 
+                System.Reflection.BindingFlags.NonPublic | 
+                System.Reflection.BindingFlags.Instance);
+            
+            if (serialPortProperty == null)
+            {
+                logLines.Add("WARN: Cannot access SerialPort for auto-reset. Skipping auto-reset.");
+                return;
+            }
+            
+            var serialPort = serialPortProperty.GetValue(communicator) as System.IO.Ports.SerialPort;
+            if (serialPort == null || !serialPort.IsOpen)
+            {
+                logLines.Add("WARN: SerialPort not available for auto-reset.");
+                return;
+            }
+
+            logLines.Add("Auto-reset: DTR=0, RTS=1 (reset asserted, GPIO0=HIGH)");
+            serialPort.DtrEnable = false;
+            serialPort.RtsEnable = true;
+            await Task.Delay(100, ct).ConfigureAwait(false);
+
+            logLines.Add("Auto-reset: DTR=1, RTS=0 (bootloader mode, GPIO0=LOW, reset released)");
+            serialPort.DtrEnable = true;
+            serialPort.RtsEnable = false;
+            await Task.Delay(50, ct).ConfigureAwait(false);
+
+            logLines.Add("Auto-reset: DTR=0, RTS=0 (normal state)");
+            serialPort.DtrEnable = false;
+            serialPort.RtsEnable = false;
+            await Task.Delay(200, ct).ConfigureAwait(false);
+
+            logLines.Add("Auto-reset completed - ESP32 should be in bootloader mode.");
+        }
+        catch (Exception ex)
+        {
+            logLines.Add($"WARN: Auto-reset failed: {ex.Message}. Will attempt bootloader start anyway.");
+        }
     }
 }

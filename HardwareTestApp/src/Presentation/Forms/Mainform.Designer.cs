@@ -74,6 +74,7 @@ namespace FCT.G6T.Presentation.Forms
             comboBox2 = new ComboBox();
             button6 = new Button();
             button7 = new Button();
+            button8 = new Button();
             grpTest.SuspendLayout();
             groupBox1.SuspendLayout();
             groupBox2.SuspendLayout();
@@ -91,9 +92,9 @@ namespace FCT.G6T.Presentation.Forms
             // 
             // btnStart
             // 
-            btnStart.Location = new Point(56, 558);
+            btnStart.Location = new Point(14, 558);
             btnStart.Name = "btnStart";
-            btnStart.Size = new Size(513, 88);
+            btnStart.Size = new Size(600, 88);
             btnStart.TabIndex = 2;
             btnStart.Text = "Start";
             btnStart.Click += btnStart_Click;
@@ -145,7 +146,7 @@ namespace FCT.G6T.Presentation.Forms
             grpTest.Controls.Add(ledReadValueTest);
             grpTest.Location = new Point(628, 349);
             grpTest.Name = "grpTest";
-            grpTest.Size = new Size(600, 154);
+            grpTest.Size = new Size(721, 154);
             grpTest.TabIndex = 11;
             grpTest.TabStop = false;
             grpTest.Text = "Test Results";
@@ -339,7 +340,7 @@ namespace FCT.G6T.Presentation.Forms
             groupBox1.Controls.Add(radioButton4);
             groupBox1.Location = new Point(627, 260);
             groupBox1.Name = "groupBox1";
-            groupBox1.Size = new Size(600, 83);
+            groupBox1.Size = new Size(722, 83);
             groupBox1.TabIndex = 12;
             groupBox1.TabStop = false;
             groupBox1.Text = "Choose device";
@@ -391,7 +392,7 @@ namespace FCT.G6T.Presentation.Forms
             groupBox2.Controls.Add(radioButton9);
             groupBox2.Location = new Point(1047, 198);
             groupBox2.Name = "groupBox2";
-            groupBox2.Size = new Size(181, 56);
+            groupBox2.Size = new Size(302, 56);
             groupBox2.TabIndex = 20;
             groupBox2.TabStop = false;
             groupBox2.Text = "QR";
@@ -428,7 +429,7 @@ namespace FCT.G6T.Presentation.Forms
             groupBox4.Controls.Add(textBox1);
             groupBox4.Location = new Point(638, 94);
             groupBox4.Name = "groupBox4";
-            groupBox4.Size = new Size(589, 98);
+            groupBox4.Size = new Size(711, 98);
             groupBox4.TabIndex = 12;
             groupBox4.TabStop = false;
             groupBox4.Text = "Flash Code";
@@ -465,7 +466,7 @@ namespace FCT.G6T.Presentation.Forms
             // 
             txtLog.Location = new Point(626, 509);
             txtLog.Name = "txtLog";
-            txtLog.Size = new Size(602, 322);
+            txtLog.Size = new Size(723, 244);
             txtLog.TabIndex = 12;
             txtLog.Text = "Log";
             txtLog.TextChanged += txtLog_TextChanged;
@@ -489,7 +490,7 @@ namespace FCT.G6T.Presentation.Forms
             // 
             // button7
             // 
-            button7.Location = new Point(512, 718);
+            button7.Location = new Point(512, 720);
             button7.Name = "button7";
             button7.Size = new Size(102, 33);
             button7.TabIndex = 28;
@@ -497,9 +498,21 @@ namespace FCT.G6T.Presentation.Forms
             button7.UseVisualStyleBackColor = true;
             button7.Click += button7_Click;
             // 
+            // button8
+            // 
+            button8.BackColor = SystemColors.Control;
+            button8.Location = new Point(496, 686);
+            button8.Name = "button8";
+            button8.Size = new Size(118, 28);
+            button8.TabIndex = 29;
+            button8.Text = "RFP Flash (OFF)";
+            button8.UseVisualStyleBackColor = false;
+            button8.Click += button8_Click;
+            // 
             // Mainform
             // 
-            ClientSize = new Size(1232, 1013);
+            ClientSize = new Size(1352, 775);
+            Controls.Add(button8);
             Controls.Add(button7);
             Controls.Add(button6);
             Controls.Add(groupBox4);
@@ -585,5 +598,6 @@ namespace FCT.G6T.Presentation.Forms
         private Label label1;
         private Panel panel2;
         private Button button7;
+        private Button button8;
     }
 }
