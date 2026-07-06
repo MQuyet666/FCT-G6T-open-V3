@@ -1405,147 +1405,114 @@ public class BellDeviceTestService : IBellDeviceTestService
         IProgress<string>? progress,
         CancellationToken ct)
     {
+        var result = await RunWdiTestCoreAsync(progress, ct).ConfigureAwait(false);
+
+        // Khi FAIL: delay 2s để G6T ổn định trước khi cleanup
+        // Khi PASS: gửi CloseWdi OFF ngay, không cần delay
+        if (!result.IsPassed)
+        {
+            progress?.Report("[INFO] WDI Test: delay 2s de G6T on dinh truoc khi gui CloseWdi OFF cleanup.");
+            await Task.Delay(2000, ct).ConfigureAwait(false);
+        }
+
+        progress?.Report("[INFO] WDI Test: gui CloseWdi OFF truoc khi ket thuc (du PASS hay FAIL).");
         try
         {
-            return await RunWdiTestCoreAsync(progress, ct).ConfigureAwait(false);
+            await SendCloseWdiOffAsync("CloseWdi OFF Cleanup", progress, ct).ConfigureAwait(false);
         }
-        finally
+        catch
         {
-            progress?.Report("[INFO] WDI Test: gui CloseWdi OFF truoc khi ket thuc (du PASS hay FAIL).");
-            try
-            {
-                await SendCloseWdiOffAsync("WDI Test Cleanup", progress, ct).ConfigureAwait(false);
-            }
-            catch
-            {
-                // Ignore cleanup errors
-            }
+            // Ignore cleanup errors
         }
+
+        return result;
     }
 
     /// <summary>
     /// Flow WDI Test:
-    ///   Vòng ngoài: retry tối đa 2 lần (CloseWdi ON fail → retry sau 2s)
-    ///   Vòng trong: ReadSensorSignal retry tối đa 5 lần, timeout 2s mỗi lần
-    ///     - 0x06 → PASS
-    ///     - 0x15 / timeout / lỗi → retry
-    ///     - Hết 5 lần → FAIL, vòng ngoài retry tiếp nếu còn lượt
+    ///   Bước 1: CloseWdi ON (0x04 01) — FAIL ngay nếu không ACK
+    ///   Bước 2: ReadSensorSignal (0x0A) — retry tối đa 7 lần, timeout 2s/lần
+    ///     - Status=0x06 → PASS
+    ///     - Status=0x15 / giá trị khác / timeout / lỗi → thử lại, hết 7 lần → FAIL
     /// </summary>
     private async Task<TestStepResult> RunWdiTestCoreAsync(
         IProgress<string>? progress,
         CancellationToken ct)
     {
-        const int MaxOuterRetries = 2;   // số lần retry toàn bộ (CloseWdi ON fail)
-        const int MaxSensorRetries = 5;  // số lần retry ReadSensorSignal
+        const int MaxSensorRetries = 7;
         const int SensorTimeoutMs = 2000;
 
-        for (int outer = 1; outer <= MaxOuterRetries; outer++)
+        // ========================================
+        // Bước 1: CloseWdi ON (0x04 01)
+        // ========================================
+        progress?.Report("[STEP] WDI Test - Buoc 1: gui CloseWdi ON (0x04 01) toi G6T.");
+        G6TResponse closeWdiOnResponse;
+        try
         {
-            if (outer > 1)
-            {
-                progress?.Report($"[INFO] WDI Test: thu lai vong ngoai lan {outer}/{MaxOuterRetries}...");
-                await Task.Delay(2000, ct).ConfigureAwait(false);
-            }
+            using var wdiOnCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            wdiOnCts.CancelAfter(_ackTimeout);
+            closeWdiOnResponse = await _testOrchestrator.SetWdiAsync(true, wdiOnCts.Token).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or TimeoutException or HardwareException or InvalidOperationException or InvalidDataException)
+        {
+            var exMsg = $"[ACK][FAIL] WDI Test - CloseWdi ON exception: {ex.Message}";
+            progress?.Report(exMsg);
+            return new TestStepResult { StepName = "WDI Test", IsPassed = false, Message = exMsg };
+        }
 
-            // ========================================
-            // Bước 1: CloseWdi ON (0x04 01)
-            // ========================================
-            progress?.Report("[STEP] WDI Test - Buoc 1: gui CloseWdi ON (0x04 01) toi G6T.");
-            G6TResponse closeWdiOnResponse;
+        progress?.Report($"[TX][G6T] {BitConverter.ToString(closeWdiOnResponse.TxFrame).Replace("-", " ")}");
+        progress?.Report($"[RX][G6T] {BitConverter.ToString(closeWdiOnResponse.RxFrame).Replace("-", " ")}");
+
+        if (!closeWdiOnResponse.IsSuccess)
+        {
+            var failMsg = $"[ACK][FAIL] WDI Test - CloseWdi ON FAIL, Status=0x{(byte)closeWdiOnResponse.Status:X2}";
+            progress?.Report(failMsg);
+            return new TestStepResult { StepName = "WDI Test", IsPassed = false, Message = failMsg };
+        }
+
+        progress?.Report("[INFO] WDI Test: CloseWdi ON PASS.");
+
+        // ========================================
+        // Bước 2: ReadSensorSignal (0x0A) — retry tối đa 3 lần
+        // ========================================
+        progress?.Report($"[STEP] WDI Test - Buoc 2: gui ReadSensorSignal (0x0A), toi da {MaxSensorRetries} lan, timeout {SensorTimeoutMs}ms/lan.");
+
+        for (int attempt = 1; attempt <= MaxSensorRetries; attempt++)
+        {
+            progress?.Report($"[ATTEMPT {attempt}/{MaxSensorRetries}] WDI Test: gui ReadSensorSignal (0x0A).");
             try
             {
-                using var wdiOnCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                wdiOnCts.CancelAfter(_ackTimeout);
-                closeWdiOnResponse = await _testOrchestrator.SetWdiAsync(true, wdiOnCts.Token).ConfigureAwait(false);
-            }
-            catch (Exception ex) when (ex is OperationCanceledException or TimeoutException or HardwareException or InvalidOperationException or InvalidDataException)
-            {
-                progress?.Report($"[INFO] WDI Test: CloseWdi ON exception: {ex.Message}");
-                if (outer < MaxOuterRetries) continue;
-                return new TestStepResult
+                using var sensorCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                sensorCts.CancelAfter(SensorTimeoutMs);
+
+                progress?.Report("[TX][G6T] 1F 2F 3F FF 00 0A 00 E5");
+                var response = await _testOrchestrator.ReadSensorSignalAsync(sensorCts.Token).ConfigureAwait(false);
+
+                progress?.Report($"[RX][G6T] {BitConverter.ToString(response.RxFrame).Replace("-", " ")}");
+                progress?.Report($"[INFO] WDI Test: CommandId=0x{(byte)response.CommandId:X2}, Status=0x{(byte)response.Status:X2}");
+
+                if ((byte)response.Status == 0x06)
                 {
-                    StepName = "WDI Test",
-                    IsPassed = false,
-                    Message = $"[ACK][FAIL] WDI Test - CloseWdi ON exception sau {MaxOuterRetries} lan thu: {ex.Message}",
-                };
-            }
-
-            progress?.Report($"[TX][G6T] {BitConverter.ToString(closeWdiOnResponse.TxFrame).Replace("-", " ")}");
-            progress?.Report($"[RX][G6T] {BitConverter.ToString(closeWdiOnResponse.RxFrame).Replace("-", " ")}");
-
-            if (!closeWdiOnResponse.IsSuccess)
-            {
-                progress?.Report($"[INFO] WDI Test: CloseWdi ON FAIL, Status=0x{(byte)closeWdiOnResponse.Status:X2}");
-                if (outer < MaxOuterRetries) continue;
-                return new TestStepResult
-                {
-                    StepName = "WDI Test",
-                    IsPassed = false,
-                    Message = $"[ACK][FAIL] WDI Test - CloseWdi ON fail sau {MaxOuterRetries} lan thu.",
-                };
-            }
-
-            progress?.Report("[INFO] WDI Test: CloseWdi ON PASS, delay 1s truoc khi gui ReadSensorSignal.");
-            await Task.Delay(1000, ct).ConfigureAwait(false);
-
-            // ========================================
-            // Bước 2: ReadSensorSignal (0x0A) — retry tối đa 5 lần, timeout 2s/lần
-            // ========================================
-            progress?.Report($"[STEP] WDI Test - Buoc 2: gui ReadSensorSignal (0x0A), retry toi da {MaxSensorRetries} lan, timeout {SensorTimeoutMs}ms/lan.");
-            bool sensorPassed = false;
-
-            for (int sensor = 1; sensor <= MaxSensorRetries; sensor++)
-            {
-                progress?.Report($"[ATTEMPT {sensor}/{MaxSensorRetries}] WDI Test: gui ReadSensorSignal (0x0A).");
-                try
-                {
-                    using var sensorCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                    sensorCts.CancelAfter(SensorTimeoutMs);
-
-                    // TX frame cố định: 1F 2F 3F FF 00 0A 00 E5
-                    progress?.Report("[TX][G6T] 1F 2F 3F FF 00 0A 00 E5");
-                    var response = await _testOrchestrator.ReadSensorSignalAsync(sensorCts.Token).ConfigureAwait(false);
-
-                    progress?.Report($"[RX][G6T] {BitConverter.ToString(response.RxFrame).Replace("-", " ")}");
-                    progress?.Report($"[INFO] WDI Test: CommandId=0x{(byte)response.CommandId:X2}, Status=0x{(byte)response.Status:X2}");
-
-                    // PASS: Status=0x06 bất kể CommandId
-                    if ((byte)response.Status == 0x06)
-                    {
-                        var passMsg = $"[ACK][PASS] WDI Test - CommandId=0x{(byte)response.CommandId:X2}, Status=0x06 PASS lan thu {sensor}.";
-                        progress?.Report(passMsg);
-                        sensorPassed = true;
-                        return new TestStepResult { StepName = "WDI Test", IsPassed = true, Message = passMsg };
-                    }
-                    else if ((byte)response.Status == 0x15)
-                    {
-                        progress?.Report($"[INFO] WDI Test: nhan 0x15 (FAIL) lan {sensor}/{MaxSensorRetries}, thu lai...");
-                    }
-                    else
-                    {
-                        progress?.Report($"[INFO] WDI Test: Status=0x{(byte)response.Status:X2} khong hop le lan {sensor}/{MaxSensorRetries}, thu lai...");
-                    }
+                    var passMsg = $"[ACK][PASS] WDI Test - Status=0x06 PASS (lan {attempt}/{MaxSensorRetries}).";
+                    progress?.Report(passMsg);
+                    return new TestStepResult { StepName = "WDI Test", IsPassed = true, Message = passMsg };
                 }
-                catch (OperationCanceledException)
-                {
-                    progress?.Report($"[INFO] WDI Test: ReadSensorSignal timeout {SensorTimeoutMs}ms lan {sensor}/{MaxSensorRetries}, thu lai...");
-                }
-                catch (Exception ex)
-                {
-                    progress?.Report($"[INFO] WDI Test: ReadSensorSignal loi lan {sensor}/{MaxSensorRetries}: {ex.Message}, thu lai...");
-                }
-            }
 
-            if (!sensorPassed)
+                progress?.Report($"[INFO] WDI Test: Status=0x{(byte)response.Status:X2} - chua PASS, lan {attempt}/{MaxSensorRetries}.");
+            }
+            catch (OperationCanceledException)
             {
-                progress?.Report($"[INFO] WDI Test: ReadSensorSignal that bai sau {MaxSensorRetries} lan thu.");
-                if (outer < MaxOuterRetries) continue;
+                progress?.Report($"[INFO] WDI Test: ReadSensorSignal timeout {SensorTimeoutMs}ms lan {attempt}/{MaxSensorRetries}.");
+            }
+            catch (Exception ex)
+            {
+                progress?.Report($"[INFO] WDI Test: ReadSensorSignal loi lan {attempt}/{MaxSensorRetries}: {ex.Message}.");
             }
         }
 
-        var failMsg = $"[ACK][FAIL] WDI Test - that bai sau {MaxOuterRetries} vong ngoai x {MaxSensorRetries} lan ReadSensorSignal.";
-        progress?.Report(failMsg);
-        return new TestStepResult { StepName = "WDI Test", IsPassed = false, Message = failMsg };
+        var finalFailMsg = $"[ACK][FAIL] WDI Test - khong nhan duoc Status=0x06 sau {MaxSensorRetries} lan thu.";
+        progress?.Report(finalFailMsg);
+        return new TestStepResult { StepName = "WDI Test", IsPassed = false, Message = finalFailMsg };
     }
 
     /// <summary>

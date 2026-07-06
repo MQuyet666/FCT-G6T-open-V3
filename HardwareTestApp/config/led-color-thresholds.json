@@ -2,18 +2,18 @@
   "Devices": {
     "smoke": {
       "Red": {
-        "RedMin": 150,
-        "GreenMax": 150,
-        "BlueMax": 150,
-        "RedToGreenMin": 1.2,
-        "RedToBlueMin": 1.2
+        "RedMin": 200,
+        "GreenMax": 80,
+        "BlueMax": 100,
+        "RedToGreenMin": 2.5,
+        "RedToBlueMin": 2.5
       },
       "Green": {
         "GreenMin": 170,
-        "RedMax": 160,
-        "BlueMax": 160,
-        "GreenToRedMin": 1.25,
-        "GreenToBlueMin": 1.25
+        "RedMax": 100,
+        "BlueMax": 150,
+        "GreenToRedMin": 2.0,
+        "GreenToBlueMin": 1.8
       },
       "Blue": {
         "BlueMin": 170,
@@ -42,18 +42,18 @@
     },
     "heat": {
       "Red": {
-        "RedMin": 150,
-        "GreenMax": 150,
-        "BlueMax": 150,
-        "RedToGreenMin": 1.2,
-        "RedToBlueMin": 1.2
+        "RedMin": 200,
+        "GreenMax": 80,
+        "BlueMax": 100,
+        "RedToGreenMin": 2.5,
+        "RedToBlueMin": 2.5
       },
       "Green": {
         "GreenMin": 170,
-        "RedMax": 160,
-        "BlueMax": 160,
-        "GreenToRedMin": 1.25,
-        "GreenToBlueMin": 1.25
+        "RedMax": 100,
+        "BlueMax": 150,
+        "GreenToRedMin": 2.0,
+        "GreenToBlueMin": 1.8
       },
       "Blue": {
         "BlueMin": 170,

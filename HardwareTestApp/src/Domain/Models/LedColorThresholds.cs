@@ -92,20 +92,30 @@ public static class LedColorThresholdDefaults
 
     public static LedColorRule Red => new()
     {
+        // Siết chặt để loại trừ khi Green LED cũng đang sáng cùng lúc:
+        // - GreenMax giảm 105 → 80: khi chỉ Red sáng, Green channel thường < 80
+        //   Khi cả 2 sáng, Green channel tăng lên cao → bị loại
+        // - RedToGreenMin tăng 1.8 → 2.5: Red phải vượt trội Green rõ ràng hơn
+        // - RedToBlueMin tăng 1.8 → 2.5: tránh màu cam/vàng bị nhận nhầm
         RedMin = 200,
-        GreenMax = 105,
-        BlueMax = 105,
-        RedToGreenMin = 1.8,
-        RedToBlueMin = 1.8,
+        GreenMax = 80,
+        BlueMax = 100,
+        RedToGreenMin = 2.5,
+        RedToBlueMin = 2.5,
     };
 
     public static LedColorRule Green => new()
     {
+        // Siết chặt để loại trừ khi Red LED cũng đang sáng cùng lúc:
+        // - RedMax giảm 160 → 100: khi chỉ Green sáng, Red channel thường < 100
+        //   Khi cả 2 sáng, Red channel tăng lên cao → bị loại
+        // - GreenToRedMin tăng 1.25 → 2.0: Green phải vượt trội Red rõ ràng hơn
+        // - GreenToBlueMin tăng 1.25 → 1.8: phân biệt với màu cyan/trắng
         GreenMin = 170,
-        RedMax = 160,
-        BlueMax = 160,
-        GreenToRedMin = 1.25,
-        GreenToBlueMin = 1.25,
+        RedMax = 100,
+        BlueMax = 150,
+        GreenToRedMin = 2.0,
+        GreenToBlueMin = 1.8,
     };
 
     public static LedColorRule Yellow => new()

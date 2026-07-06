@@ -352,7 +352,8 @@ public class SmokeDeviceTestService : ISmokeDeviceTestService
         var buttonTestResult = await RunButtonTestWithRetryAsync(results, progress, ct).ConfigureAwait(false);
         if (!buttonTestResult.IsPassed)
         {
-            progress?.Report("[STEP] Button Test FAIL.");
+            progress?.Report("[STEP] Button Test FAIL - dung flow, bo qua WDI Test.");
+            return results;
         }
 
         // ========================================
@@ -716,7 +717,8 @@ public class SmokeDeviceTestService : ISmokeDeviceTestService
             var buttonTestResult = await RunButtonTestWithRetryAsync(results, progress, ct).ConfigureAwait(false);
             if (!buttonTestResult.IsPassed)
             {
-                progress?.Report("[STEP] Button Test FAIL.");
+                progress?.Report("[STEP] Button Test FAIL - dung flow, bo qua WDI Test.");
+                return results;
             }
 
             // ========================================

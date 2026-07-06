@@ -192,6 +192,9 @@ namespace FCT.G6T.Presentation.Forms
         // ================= START BUTTON =================
         private async void btnStart_Click(object sender, EventArgs e)
         {
+
+
+
             try
             {
                 if (_isRunningTest)

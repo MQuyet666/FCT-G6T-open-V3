@@ -126,8 +126,17 @@ public sealed class LedDetectionService : ILedDetectionService
 
     /// <summary>
     /// Hàm core dùng chung cho LED Test và WDI Test.
-    /// Logic: đỏ phải xuất hiện trước, sau đó xanh xuất hiện → PASS.
-    /// Nếu xanh xuất hiện mà chưa thấy đỏ → bỏ qua, tiếp tục chờ đỏ.
+    /// Bắt buộc sequence 2 phase theo đúng thứ tự:
+    ///   Phase 1 — Red-only  : hasRed=true,  hasGreen=false → redSeen=true
+    ///   Phase 2 — Green-only: hasRed=false, hasGreen=true  → greenSeen=true → PASS
+    ///
+    /// NOTE: Không yêu cầu frame Off (tắt hẳn) giữa Red và Green vì camera FPS thấp
+    /// (~30 FPS, poll delay 100ms) không đủ nhanh để bắt kịp trạng thái Off ngắn
+    /// khi thiết bị chuyển từ LED đỏ sang LED xanh.
+    ///
+    /// Các trường hợp FAIL ngay (không chờ timeout):
+    ///   - Green-only xuất hiện TRƯỚC khi thấy Red-only → sai sequence, FAIL ngay
+    ///   - Frame có cả Red+Green cùng lúc → bỏ qua frame đó (không tính phase nào)
     /// </summary>
     private async Task<TestStepResult> DetectRedThenGreenSequenceAsync(
         RoiRegion roi,
@@ -141,8 +150,8 @@ public sealed class LedDetectionService : ILedDetectionService
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeoutCts.CancelAfter(timeout);
 
-        var redSeen = false;
-        var greenAfterRedSeen = false;
+        var redSeen = false;   // Phase 1: đã thấy Red-only
+        var greenSeen = false; // Phase 2: đã thấy Green-only sau khi redSeen
         string? lastSummary = null;
 
         while (!timeoutCts.IsCancellationRequested)
@@ -160,23 +169,56 @@ public sealed class LedDetectionService : ILedDetectionService
             }
 
             var colors = AnalyzeRoiColors(frame, boundedRoi, deviceType);
+            var hasRed = colors.HasFlag(LedColorFlags.Red);
+            var hasGreen = colors.HasFlag(LedColorFlags.Green);
 
-            if (colors.HasFlag(LedColorFlags.Red))
+            // EARLY FAIL: Green-only xuất hiện trước khi đã thấy Red → sai sequence
+            if (!redSeen && hasGreen && !hasRed)
+            {
+                var earlyFailMessage = $"[ACK][FAIL] {stepName} - Xanh xuat hien TRUOC Do - sai sequence. LED={FormatRoiColors(colors)}";
+                _logger.LogWarning("{Message}", earlyFailMessage);
+                progress?.Report(earlyFailMessage);
+                return new TestStepResult
+                {
+                    StepName = stepName,
+                    IsPassed = false,
+                    Message = earlyFailMessage,
+                };
+            }
+
+            // Bỏ qua frame có cả Red+Green cùng lúc (ánh sáng trộn, không tính phase nào)
+            if (hasRed && hasGreen)
+            {
+                var skipSummary = $"LED={FormatRoiColors(colors)}, Phase=SKIP(Red+Green), RedSeen={redSeen}, GreenSeen={greenSeen}";
+                if (!string.Equals(skipSummary, lastSummary, StringComparison.Ordinal))
+                {
+                    lastSummary = skipSummary;
+                    progress?.Report($"[ROI1] {skipSummary}");
+                }
+                try { await Task.Delay(pollDelay, timeoutCts.Token).ConfigureAwait(false); }
+                catch (OperationCanceledException) { break; }
+                continue;
+            }
+
+            // Phase 1: Red-only → redSeen
+            if (!redSeen && hasRed)
                 redSeen = true;
 
-            if (redSeen && colors.HasFlag(LedColorFlags.Green))
-                greenAfterRedSeen = true;
+            // Phase 2: sau khi redSeen, Green-only → greenSeen → PASS
+            // (không yêu cầu frame Off giữa 2 phase - camera FPS thấp không bắt kịp)
+            if (redSeen && !greenSeen && hasGreen)
+                greenSeen = true;
 
-            var summary = $"LED={FormatRoiColors(colors)}, RedSeen={redSeen}, GreenAfterRed={greenAfterRedSeen}";
+            var summary = $"LED={FormatRoiColors(colors)}, RedSeen={redSeen}, GreenSeen={greenSeen}";
             if (!string.Equals(summary, lastSummary, StringComparison.Ordinal))
             {
                 lastSummary = summary;
                 progress?.Report($"[ROI1] {summary}");
             }
 
-            if (redSeen && greenAfterRedSeen)
+            if (redSeen && greenSeen)
             {
-                var passMessage = $"[ACK][PASS] {stepName} - Phat hien LED Do -> Xanh. {summary}";
+                var passMessage = $"[ACK][PASS] {stepName} - Sequence: Red-only -> Green-only. {summary}";
                 _logger.LogInformation("{Message}", passMessage);
                 progress?.Report("[ROI1][PASS]");
                 progress?.Report(passMessage);
@@ -199,8 +241,8 @@ public sealed class LedDetectionService : ILedDetectionService
         }
 
         var failReason = !redSeen
-            ? "Chua thay LED Do"
-            : "Da thay LED Do nhung chua thay Xanh sau do";
+            ? "Chua thay Red-only trong timeout"
+            : "Da thay Red-only nhung chua thay Green-only sau do";
         var failMessage = $"[ACK][FAIL] {stepName} - {failReason} trong {timeout.TotalSeconds:0.#}s. Last={lastSummary ?? "None"}";
         progress?.Report(failMessage);
         return new TestStepResult
