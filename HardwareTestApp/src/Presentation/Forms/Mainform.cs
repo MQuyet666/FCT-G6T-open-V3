@@ -1220,7 +1220,12 @@ namespace FCT.G6T.Presentation.Forms
             // ========================================
             // LED Test - Ưu tiên kiểm tra message "LED Test" trước
             // ========================================
-            if (message.Contains("LED Test", StringComparison.OrdinalIgnoreCase))
+            if (IsBellDevice)
+            {
+                UpdateBellAggregateStepIndicator(message, "LED Test", "[STEP 2.3]");
+                UpdateBellAggregateStepIndicator(message, "Button Test", "[STEP 2.7]");
+            }
+            else if (message.Contains("LED Test", StringComparison.OrdinalIgnoreCase))
             {
                 if (message.Contains("[ACK][PASS]", StringComparison.OrdinalIgnoreCase))
                 {
@@ -1249,13 +1254,13 @@ namespace FCT.G6T.Presentation.Forms
             }
 
             // Button Test
-            if (message.Contains("Button Test", StringComparison.OrdinalIgnoreCase) &&
+            if (!IsBellDevice && message.Contains("Button Test", StringComparison.OrdinalIgnoreCase) &&
                 message.Contains("[ACK][PASS]", StringComparison.OrdinalIgnoreCase))
             {
                 SetTestPassed("Button Test");
             }
 
-            if (message.Contains("Button Test", StringComparison.OrdinalIgnoreCase) &&
+            if (!IsBellDevice && message.Contains("Button Test", StringComparison.OrdinalIgnoreCase) &&
                 message.Contains("[ACK][FAIL]", StringComparison.OrdinalIgnoreCase))
             {
                 SetTestFailed("Button Test");
@@ -1372,7 +1377,6 @@ namespace FCT.G6T.Presentation.Forms
                 UpdateBellTestStepIndicator(message, "Server Config");
                 UpdateBellTestStepIndicator(message, "Time Valid");
                 UpdateBellTestStepIndicator(message, "Buzzer Self Test");
-                UpdateBellTestStepIndicator(message, "LED Test");
                 // UpdateBellTestStepIndicator(message, "Buzzer Test"); // ❌ REMOVED - TC_BELL_02 đã bị xóa
                 UpdateBellTestStepIndicator(message, "Relay Self Test");
                 UpdateBellTestStepIndicator(message, "Button Idle");
@@ -1382,7 +1386,6 @@ namespace FCT.G6T.Presentation.Forms
                 UpdateBellButtonStepIndicator(message, "Button Test 1", "Button 1");
                 UpdateBellButtonStepIndicator(message, "Button Test 2", "Button 2");
                 UpdateBellButtonStepIndicator(message, "Button Test 3", "Button 3");
-                UpdateBellTestStepIndicator(message, "Button Test"); // 🆕 Unified Button Test
                 UpdateBellTestStepIndicator(message, "Relay Test"); // 🆕 Main Relay Test (TC_BELL_08)
                 UpdateBellTestStepIndicator(message, "Relay1 Test");
                 UpdateBellTestStepIndicator(message, "Relay2 Test");
@@ -1408,6 +1411,16 @@ namespace FCT.G6T.Presentation.Forms
             {
                 txtSerial.Text = qrValue;
             }
+        }
+
+        private void UpdateBellAggregateStepIndicator(string message, string stepName, string stepStartMarker)
+        {
+            if (message.StartsWith($"[ACK][PASS] {stepName} -", StringComparison.OrdinalIgnoreCase))
+                SetTestPassed(stepName);
+            else if (message.StartsWith($"[ACK][FAIL] {stepName} -", StringComparison.OrdinalIgnoreCase))
+                SetTestFailed(stepName);
+            else if (message.StartsWith($"{stepStartMarker} {stepName} -", StringComparison.OrdinalIgnoreCase))
+                SetTestRunning(stepName);
         }
 
         private void UpdateBellTestStepIndicator(string message, string stepName)

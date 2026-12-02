@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using FCT.G6T.Application.Interfaces;
 using FCT.G6T.Domain.Models;
 using Microsoft.Extensions.Logging;
@@ -9,17 +10,22 @@ public sealed class LedDetectionService : ILedDetectionService
     private readonly ICameraPreviewAppService _cameraPreview;
     private readonly IBellDualCameraService? _bellDualCameraService;
     private readonly ILedColorThresholdProvider _thresholdProvider;
+    private readonly BellLedColorThresholds _bellLedColorThresholds;
     private readonly ILogger<LedDetectionService> _logger;
 
     public LedDetectionService(
         ICameraPreviewAppService cameraPreview,
         IBellDualCameraService? bellDualCameraService,
         ILedColorThresholdProvider thresholdProvider,
-        ILogger<LedDetectionService> logger)
+        ILogger<LedDetectionService> logger,
+        BellWifiConfig? bellWifiConfig = null)
     {
         _cameraPreview = cameraPreview;
         _bellDualCameraService = bellDualCameraService;
         _thresholdProvider = thresholdProvider;
+        _bellLedColorThresholds = bellWifiConfig?.LedColorThresholds ?? new BellLedColorThresholds();
+        ValidateBellLedColorThreshold(_bellLedColorThresholds.Roi2Blue, "ledColorThresholds.roi2Blue");
+        ValidateBellLedColorThreshold(_bellLedColorThresholds.Roi3Green, "ledColorThresholds.roi3Green");
         _logger = logger;
     }
 
@@ -477,6 +483,7 @@ public sealed class LedDetectionService : ILedDetectionService
     {
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeoutCts.CancelAfter(timeout);
+        var clock = Stopwatch.StartNew();
 
         var roiNames = new[] { "ROI1", "ROI2", "ROI3" };
         var requiredByRoi = new[]
@@ -485,15 +492,10 @@ public sealed class LedDetectionService : ILedDetectionService
             LedColorFlags.Blue | LedColorFlags.Red,
             LedColorFlags.Green | LedColorFlags.Orange,
         };
-        var detectedByRoi = new[] { LedColorFlags.None, LedColorFlags.None, LedColorFlags.None };
         string? lastSummary = null;
-        var bestMatchSummary = "Best=None";
-        var bestRoi1Stats = string.Empty;
-        var bestRoi2Stats = string.Empty;
-        var bestRoi3Stats = string.Empty;
-        var bestRoi1Score = 0;
-        var bestRoi2Score = 0;
-        var bestRoi3Score = 0;
+        var bestRoi1Matches = new Dictionary<LedColorFlags, BellColorMatch>();
+        var bestRoi2Matches = new Dictionary<LedColorFlags, BellColorMatch>();
+        var bestRoi3Matches = new Dictionary<LedColorFlags, BellColorMatch>();
         var roi2BlueSeen = false;
         var roi2RedAfterBlueSeen = false;
         var roi3GreenSeen = false;
@@ -501,7 +503,9 @@ public sealed class LedDetectionService : ILedDetectionService
         using var baselineCamera1Frame = await CaptureBellCamera1FrameAsync().ConfigureAwait(false);
         using var baselineCamera2Frame = await CaptureBellCamera2FrameAsync().ConfigureAwait(false);
         var baselineRois = ResolveBellRois(baselineCamera1Frame, baselineCamera2Frame, roi, bellRois);
-        progress?.Report("[INFO] LED Test: da chup baseline ROI1 truoc khi kiem tra LED.");
+        progress?.Report($"[INFO] Bell LED ROI Detect: da chup baseline. Timeout chung {timeout.TotalMilliseconds:0}ms, nghi {pollDelay.TotalMilliseconds:0}ms giua cac luot do.");
+        progress?.Report($"[INFO] Bell LED ROI Detect: ROI2 Blue {FormatBellLedColorThreshold(_bellLedColorThresholds.Roi2Blue)}, " +
+            $"ROI3 Green {FormatBellLedColorThreshold(_bellLedColorThresholds.Roi3Green)}.");
         var roi2Roi3Deadline = DateTime.UtcNow.Add(timeout);
         var roi1CheckStarted = false;
         var roi1Deadline = DateTime.MinValue;
@@ -509,7 +513,9 @@ public sealed class LedDetectionService : ILedDetectionService
         while (!timeoutCts.IsCancellationRequested)
         {
             using var camera1Frame = await CaptureBellCamera1FrameAsync().ConfigureAwait(false);
+            var camera1Elapsed = clock.Elapsed;
             using var camera2Frame = await CaptureBellCamera2FrameAsync().ConfigureAwait(false);
+            var camera2Elapsed = clock.Elapsed;
             var rois = ResolveBellRois(camera1Frame, camera2Frame, roi, bellRois);
             if (rois.Any(segment => segment.Width <= 0 || segment.Height <= 0))
             {
@@ -521,20 +527,10 @@ public sealed class LedDetectionService : ILedDetectionService
                 };
             }
 
-            var roi2Result = AnalyzeBellRoiColorsByCount(camera1Frame, rois[1], requiredByRoi[1], baselineCamera1Frame, baselineRois[1], minValueDelta: 0, out var roi2Stats, out var roi2Score);
-            var roi3Result = AnalyzeBellRoiColorsByCount(camera1Frame, rois[2], requiredByRoi[2], baselineCamera1Frame, baselineRois[2], minValueDelta: 0, out var roi3Stats, out var roi3Score);
-
-            if (roi2Score > bestRoi2Score)
-            {
-                bestRoi2Score = roi2Score;
-                bestRoi2Stats = roi2Stats;
-            }
-
-            if (roi3Score > bestRoi3Score)
-            {
-                bestRoi3Score = roi3Score;
-                bestRoi3Stats = roi3Stats;
-            }
+            var roi2Result = AnalyzeBellRoiColorsByCount(camera1Frame, rois[1], requiredByRoi[1],
+                baselineCamera1Frame, baselineRois[1], minValueDelta: 0, bestRoi2Matches, camera1Elapsed);
+            var roi3Result = AnalyzeBellRoiColorsByCount(camera1Frame, rois[2], requiredByRoi[2],
+                baselineCamera1Frame, baselineRois[2], minValueDelta: 0, bestRoi3Matches, camera1Elapsed);
 
             if (roi2Result.HasFlag(LedColorFlags.Blue))
             {
@@ -556,61 +552,29 @@ public sealed class LedDetectionService : ILedDetectionService
                 roi3OrangeAfterGreenSeen = true;
             }
 
-            const bool fakePassRoi2Roi3Temporarily = false;
-            var roi2Roi3Passed = fakePassRoi2Roi3Temporarily ||
-                (roi2BlueSeen &&
+            var roi2Roi3Passed = roi2BlueSeen &&
                 roi2RedAfterBlueSeen &&
                 roi3GreenSeen &&
-                roi3OrangeAfterGreenSeen);
+                roi3OrangeAfterGreenSeen;
 
             var roi1Result = LedColorFlags.None;
-            var roi1Stats = fakePassRoi2Roi3Temporarily
-                ? "Checking: ROI2/ROI3 fake pass temporary"
-                : "NotChecked: waiting ROI2 Blue->Red and ROI3 Green->Orange";
-            var roi1Score = 0;
             if (roi2Roi3Passed)
             {
                 if (!roi1CheckStarted)
                 {
                     roi1CheckStarted = true;
                     roi1Deadline = DateTime.UtcNow.Add(timeout);
-                    progress?.Report($"[INFO] LED Test: ROI2/ROI3 PASS, bat dau kiem ROI1 trong {timeout.TotalSeconds:0.#}s bang baseline da chup.");
+                    var remainingMs = Math.Max(0, (timeout - clock.Elapsed).TotalMilliseconds);
+                    progress?.Report($"[INFO] Bell LED ROI Detect: ROI2/ROI3 dat chuoi, bat dau do ROI1. Con khoang {remainingMs:0}ms trong timeout chung.");
                 }
 
-                roi1Result = AnalyzeBellRoiColorsByCount(camera2Frame, rois[0], requiredByRoi[0], baselineCamera2Frame, baselineRois[0], minValueDelta: 0.18, out roi1Stats, out roi1Score);
-                if (roi1Score > bestRoi1Score)
-                {
-                    bestRoi1Score = roi1Score;
-                    bestRoi1Stats = roi1Stats;
-                }
-            }
-
-            detectedByRoi[0] |= roi1Result;
-            detectedByRoi[1] = LedColorFlags.None;
-            if (roi2BlueSeen)
-            {
-                detectedByRoi[1] |= LedColorFlags.Blue;
-            }
-
-            if (roi2RedAfterBlueSeen)
-            {
-                detectedByRoi[1] |= LedColorFlags.Red;
-            }
-
-            detectedByRoi[2] = LedColorFlags.None;
-            if (roi3GreenSeen)
-            {
-                detectedByRoi[2] |= LedColorFlags.Green;
-            }
-
-            if (roi3OrangeAfterGreenSeen)
-            {
-                detectedByRoi[2] |= LedColorFlags.Orange;
+                roi1Result = AnalyzeBellRoiColorsByCount(camera2Frame, rois[0], requiredByRoi[0],
+                    baselineCamera2Frame, baselineRois[0], minValueDelta: 0.18, bestRoi1Matches, camera2Elapsed, allowBrightRedBloom: true);
             }
 
             var roiResults = new[] { roi1Result, roi2Result, roi3Result };
             var summary = string.Join(", ", roiResults.Select((result, index) =>
-                $"{roiNames[index]}={FormatRoiColors(result)}"));
+                $"{roiNames[index]}={(index == 0 && !roi1CheckStarted ? "NotChecked" : FormatRoiColors(result))}"));
 
             if (!string.Equals(summary, lastSummary, StringComparison.Ordinal))
             {
@@ -618,18 +582,10 @@ public sealed class LedDetectionService : ILedDetectionService
                 progress?.Report($"[ROI] {summary}");
             }
 
-            bestMatchSummary = BuildBestBellRoiMatchSummary(
-                string.IsNullOrEmpty(bestRoi1Stats) ? roi1Stats : bestRoi1Stats,
-                string.IsNullOrEmpty(bestRoi2Stats) ? roi2Stats : bestRoi2Stats,
-                string.IsNullOrEmpty(bestRoi3Stats) ? roi3Stats : bestRoi3Stats);
-            var allRoisPassed =
-                (detectedByRoi[0] & requiredByRoi[0]) == requiredByRoi[0] &&
-                roi2Roi3Passed;
-            if (allRoisPassed)
+            if (roi1Result.HasFlag(LedColorFlags.Red) && roi2Roi3Passed)
             {
-                var passMessage = fakePassRoi2Roi3Temporarily
-                    ? $"Bell LED ROI Detect: {summary}. ROI1=Red detected, ROI2/ROI3 FAKE PASS temporary. {bestMatchSummary}"
-                    : $"Bell LED ROI Detect: {summary}. ROI1=Red, ROI2 sequence Blue->Red, ROI3 sequence Green->Orange detected. {bestMatchSummary}";
+                var bestMatchSummary = BuildBestBellRoiMatchSummary(bestRoi1Matches, bestRoi2Matches, bestRoi3Matches);
+                var passMessage = $"ROI1=Red, ROI2=Blue->Red, ROI3=Green->Orange. {bestMatchSummary}";
                 _logger.LogInformation("{Message}", passMessage);
                 progress?.Report("[ROI1][PASS]");
                 progress?.Report("[ROI2][PASS]");
@@ -663,10 +619,24 @@ public sealed class LedDetectionService : ILedDetectionService
             }
         }
 
-        var failReason = roi1CheckStarted
-            ? $"khong thay ROI1=Red trong {timeout.TotalSeconds:0.#}s sau khi ROI2/ROI3 pass"
-            : $"ROI2/ROI3 chua pass trong {timeout.TotalSeconds:0.#}s nen chua kiem ROI1";
-        var failMessage = $"[ACK][FAIL] Bell LED ROI Detect - {failReason}. ROI2/ROI3 FAKE PASS temporary. {bestMatchSummary}. {BuildMissingBellRoiColors(detectedByRoi, new[] { requiredByRoi[0], LedColorFlags.None, LedColorFlags.None })}";
+        var unmet = new List<string>();
+        if (!roi2BlueSeen)
+            unmet.Add("ROI2 Blue");
+        else if (!roi2RedAfterBlueSeen)
+            unmet.Add("ROI2 Red sau Blue");
+        if (!roi3GreenSeen)
+            unmet.Add("ROI3 Green");
+        else if (!roi3OrangeAfterGreenSeen)
+            unmet.Add("ROI3 Orange sau Green");
+        if (roi1CheckStarted)
+            unmet.Add("ROI1 Red");
+
+        var failReason = ct.IsCancellationRequested
+            ? "Da huy do camera"
+            : $"Het timeout chung {timeout.TotalMilliseconds:0}ms";
+        var roi1Status = roi1CheckStarted ? "" : " ROI1 chua kiem tra.";
+        var failMessage = $"[ACK][FAIL] Bell LED ROI Detect - {failReason}. Chua dat: {string.Join(", ", unmet)}.{roi1Status} " +
+            BuildBestBellRoiMatchSummary(bestRoi1Matches, bestRoi2Matches, bestRoi3Matches);
         progress?.Report(failMessage);
         return new TestStepResult
         {
@@ -945,15 +915,20 @@ public sealed class LedDetectionService : ILedDetectionService
         Bitmap baselineFrame,
         Rectangle baselineRoi,
         double minValueDelta,
-        out string stats,
-        out int score)
+        Dictionary<LedColorFlags, BellColorMatch> bestMatches,
+        TimeSpan frameElapsed,
+        bool allowBrightRedBloom = false)
     {
         var detected = LedColorFlags.None;
-        var parts = new List<string>();
-        score = 0;
 
         foreach (var colorFlag in EnumerateRequiredColors(requiredColors))
         {
+            var bellColorThreshold = colorFlag switch
+            {
+                LedColorFlags.Blue => _bellLedColorThresholds.Roi2Blue,
+                LedColorFlags.Green => _bellLedColorThresholds.Roi3Green,
+                _ => null,
+            };
             var (matchCount, sampleCount, requiredMatches) = CountRoiColorMatches(
                 frame,
                 roi,
@@ -963,20 +938,25 @@ public sealed class LedDetectionService : ILedDetectionService
                 minimumRequiredMatches: 3,
                 baselineFrame,
                 baselineRoi,
-                minValueDelta);
+                minValueDelta,
+                allowBrightRedBloom,
+                bellColorThreshold);
 
             if (matchCount >= requiredMatches)
             {
                 detected |= colorFlag;
             }
 
-            score += matchCount;
-            parts.Add($"{FormatColorName(colorFlag)}={matchCount}/{sampleCount}, required {requiredMatches}");
+            if (!bestMatches.TryGetValue(colorFlag, out var best) || matchCount > best.Matched)
+            {
+                bestMatches[colorFlag] = new BellColorMatch(matchCount, sampleCount, requiredMatches, frameElapsed);
+            }
         }
 
-        stats = string.Join("; ", parts);
         return detected;
     }
+
+    private readonly record struct BellColorMatch(int Matched, int Sampled, int Required, TimeSpan Elapsed);
 
     private static IEnumerable<LedColorFlags> EnumerateRequiredColors(LedColorFlags requiredColors)
     {
@@ -996,9 +976,16 @@ public sealed class LedDetectionService : ILedDetectionService
         }
     }
 
-    private static string BuildBestBellRoiMatchSummary(string roi1Stats, string roi2Stats, string roi3Stats)
+    private static string BuildBestBellRoiMatchSummary(
+        IReadOnlyDictionary<LedColorFlags, BellColorMatch> roi1Matches,
+        IReadOnlyDictionary<LedColorFlags, BellColorMatch> roi2Matches,
+        IReadOnlyDictionary<LedColorFlags, BellColorMatch> roi3Matches)
     {
-        return $"ROI1({roi1Stats}); ROI2({roi2Stats}); ROI3({roi3Stats})";
+        static string FormatMatches(IReadOnlyDictionary<LedColorFlags, BellColorMatch> matches)
+            => matches.Count == 0 ? "NotChecked" : string.Join("; ", matches.Select(item =>
+                $"{FormatColorName(item.Key)}={item.Value.Matched}/{item.Value.Sampled}, required {item.Value.Required}, t={item.Value.Elapsed.TotalMilliseconds:0}ms"));
+
+        return $"Best by color: ROI1({FormatMatches(roi1Matches)}); ROI2({FormatMatches(roi2Matches)}); ROI3({FormatMatches(roi3Matches)})";
     }
 
     private static string FormatColorName(LedColorFlags colorFlag)
@@ -1078,7 +1065,9 @@ public sealed class LedDetectionService : ILedDetectionService
         int minimumRequiredMatches = 5,
         Bitmap? baselineFrame = null,
         Rectangle? baselineRoi = null,
-        double minValueDelta = 0)
+        double minValueDelta = 0,
+        bool allowBrightRedBloom = false,
+        BellLedColorThreshold? bellColorThreshold = null)
     {
         const int sampleStep = 4;
         var useBellHsv = deviceType.Equals("bell", StringComparison.OrdinalIgnoreCase);
@@ -1108,15 +1097,17 @@ public sealed class LedDetectionService : ILedDetectionService
                     }
                 }
 
-                var matched = colorFlag switch
-                {
-                    LedColorFlags.Red => useBellHsv ? IsBellHsvColor(color, LedColorFlags.Red, allowBrightBloom: baselineFrame is not null) : thresholds!.IsRed(color.R, color.G, color.B),
-                    LedColorFlags.Green => useBellHsv ? IsBellHsvColor(color, LedColorFlags.Green) : thresholds!.IsGreen(color.R, color.G, color.B),
-                    LedColorFlags.Blue => useBellHsv ? IsBellHsvColor(color, LedColorFlags.Blue) : thresholds!.IsBlue(color.R, color.G, color.B),
-                    LedColorFlags.Yellow => useBellHsv ? IsBellHsvColor(color, LedColorFlags.Yellow) : thresholds!.IsYellow(color.R, color.G, color.B),
-                    LedColorFlags.Orange => useBellHsv ? IsBellHsvColor(color, LedColorFlags.Orange) : thresholds!.IsOrange(color.R, color.G, color.B),
-                    _ => false,
-                };
+                var matched = useBellHsv
+                    ? IsBellHsvColor(color, colorFlag, allowBrightRedBloom, bellColorThreshold)
+                    : colorFlag switch
+                    {
+                        LedColorFlags.Red => thresholds!.IsRed(color.R, color.G, color.B),
+                        LedColorFlags.Green => thresholds!.IsGreen(color.R, color.G, color.B),
+                        LedColorFlags.Blue => thresholds!.IsBlue(color.R, color.G, color.B),
+                        LedColorFlags.Yellow => thresholds!.IsYellow(color.R, color.G, color.B),
+                        LedColorFlags.Orange => thresholds!.IsOrange(color.R, color.G, color.B),
+                        _ => false,
+                    };
 
                 if (matched)
                 {
@@ -1139,11 +1130,37 @@ public sealed class LedDetectionService : ILedDetectionService
         return Math.Max(color.R, Math.Max(color.G, color.B)) / 255.0;
     }
 
-    private static bool IsBellHsvColor(Color color, LedColorFlags colorFlag, bool allowBrightBloom = false)
+    private static void ValidateBellLedColorThreshold(BellLedColorThreshold threshold, string configKey)
+    {
+        if (!(threshold.MinHue >= 0 && threshold.MaxHue <= 360 && threshold.MinHue <= threshold.MaxHue))
+        {
+            throw new InvalidDataException($"{configKey}: Hue phai dam bao 0 <= minHue <= maxHue <= 360.");
+        }
+
+        if (!(threshold.MinSaturation is >= 0 and <= 1 && threshold.MinValue is >= 0 and <= 1))
+        {
+            throw new InvalidDataException($"{configKey}: minSaturation va minValue phai nam trong khoang 0 den 1.");
+        }
+    }
+
+    private static string FormatBellLedColorThreshold(BellLedColorThreshold threshold)
+        => $"H={threshold.MinHue:0.#}-{threshold.MaxHue:0.#}, S>={threshold.MinSaturation:0.00}, V>={threshold.MinValue:0.00}";
+
+    private static bool IsBellHsvColor(
+        Color color,
+        LedColorFlags colorFlag,
+        bool allowBrightBloom = false,
+        BellLedColorThreshold? threshold = null)
     {
         var hue = color.GetHue();
         var saturation = color.GetSaturation();
         var value = Math.Max(color.R, Math.Max(color.G, color.B)) / 255.0;
+
+        if (threshold is not null)
+        {
+            return IsHueInRange(hue, threshold.MinHue, threshold.MaxHue) &&
+                saturation >= threshold.MinSaturation && value >= threshold.MinValue;
+        }
 
         if (allowBrightBloom &&
             colorFlag == LedColorFlags.Red &&
@@ -1235,49 +1252,6 @@ public sealed class LedDetectionService : ILedDetectionService
         }
 
         return missing.Count == 0 ? "BlinkMissing=None" : $"BlinkMissing={string.Join(",", missing)}";
-    }
-
-    private static string BuildMissingBellRoiColors(IReadOnlyList<LedColorFlags> detectedByRoi, IReadOnlyList<LedColorFlags> requiredByRoi)
-    {
-        var missing = new List<string>();
-        if ((detectedByRoi[0] & requiredByRoi[0]) != requiredByRoi[0])
-        {
-            missing.Add("ROI1=Red");
-        }
-
-        if ((detectedByRoi[1] & requiredByRoi[1]) != requiredByRoi[1])
-        {
-            var missingColors = new List<string>();
-            if (!detectedByRoi[1].HasFlag(LedColorFlags.Blue))
-            {
-                missingColors.Add("Blue");
-            }
-
-            if (!detectedByRoi[1].HasFlag(LedColorFlags.Red))
-            {
-                missingColors.Add("Red");
-            }
-
-            missing.Add($"ROI2={string.Join("+", missingColors)}");
-        }
-
-        if ((detectedByRoi[2] & requiredByRoi[2]) != requiredByRoi[2])
-        {
-            var missingColors = new List<string>();
-            if (!detectedByRoi[2].HasFlag(LedColorFlags.Green))
-            {
-                missingColors.Add("Green");
-            }
-
-            if (!detectedByRoi[2].HasFlag(LedColorFlags.Orange))
-            {
-                missingColors.Add("Orange");
-            }
-
-            missing.Add($"ROI3={string.Join("+", missingColors)}");
-        }
-
-        return missing.Count == 0 ? "Missing=None" : $"Missing={string.Join(",", missing)}";
     }
 
     private static string FormatRoiColors(LedColorFlags result)

@@ -30,6 +30,7 @@ public class BellDeviceTestService : IBellDeviceTestService
     private readonly IQrCodeScanService _qrCodeScanService;
     private readonly BellRS485Service? _rs485Service;
     private readonly BellWifiConfig? _wifiConfig;
+    private readonly BellTestSettings _testSettings;
     private readonly ILogger<BellDeviceTestService> _logger;
 
     public BellDeviceTestService(
@@ -58,10 +59,17 @@ public class BellDeviceTestService : IBellDeviceTestService
         _logger = logger;
         _g6tBaudRate = g6tBaudRate;
         _detectorBaudRate = detectorBaudRate;
-        _ackTimeout = ackTimeout;
+        _testSettings = wifiConfig?.TestSettings ?? new BellTestSettings();
+        _ackTimeout = _testSettings.G6tCommandAckTimeoutMs is int ackTimeoutMs
+            ? TimeSpan.FromMilliseconds(ackTimeoutMs)
+            : ackTimeout;
         _detectorAckTimeout = detectorAckTimeout;
-        _ledDetectTimeout = ledDetectTimeout;
-        _ledDetectPollDelay = ledDetectPollDelay;
+        _ledDetectTimeout = _testSettings.LedDetectTimeoutMs is int ledTimeoutMs
+            ? TimeSpan.FromMilliseconds(ledTimeoutMs)
+            : ledDetectTimeout;
+        _ledDetectPollDelay = _testSettings.LedDetectPollDelayMs is int ledPollDelayMs
+            ? TimeSpan.FromMilliseconds(ledPollDelayMs)
+            : ledDetectPollDelay;
         _rs485Service = rs485Service;
         _wifiConfig = wifiConfig;
     }
@@ -118,7 +126,7 @@ public class BellDeviceTestService : IBellDeviceTestService
         CancellationToken ct = default)
     {
         var results = new List<TestStepResult>();
-        var cleanupTimeout = TimeSpan.FromSeconds(3); // Timeout ngắn hơn cho cleanup
+        var cleanupTimeout = TimeSpan.FromMilliseconds(_testSettings.CleanupAckTimeoutMs);
 
         progress?.Report("[CLEANUP] Bell: gui lenh tat tat ca cac nut ButtonBell.");
 
@@ -156,8 +164,9 @@ public class BellDeviceTestService : IBellDeviceTestService
             });
         }
 
-        // Delay 500ms giữa các lệnh để G6T kịp xử lý
-        await Task.Delay(500, ct).ConfigureAwait(false);
+        // Delay giữa các lệnh để G6T kịp xử lý
+        var cleanupDelay = _wifiConfig?.TestDelays.CleanupCommandInterval ?? 500;
+        await Task.Delay(cleanupDelay, ct).ConfigureAwait(false);
 
         // Turn off ButtonBell2
         try
@@ -229,8 +238,8 @@ public class BellDeviceTestService : IBellDeviceTestService
 
         progress?.Report("[CLEANUP] Bell: hoan tat gui lenh tat nut.");
 
-        // Delay 500ms trước khi gửi Close WDI OFF
-        await Task.Delay(500, ct).ConfigureAwait(false);
+        // Delay trước khi gửi Close WDI OFF
+        await Task.Delay(cleanupDelay, ct).ConfigureAwait(false);
 
         // Turn off Close WDI
         try
@@ -475,8 +484,9 @@ public class BellDeviceTestService : IBellDeviceTestService
             return results;
         }
 
-        progress?.Report("[INFO] Delay 500ms de cho chuong den khoi dong..."); // [OPT] 1000ms → 500ms
-        await Task.Delay(500, ct).ConfigureAwait(false);
+        var afterPowerOnDelay = _wifiConfig?.TestDelays.AfterPowerOn ?? 500;
+        progress?.Report($"[INFO] Delay {afterPowerOnDelay}ms de cho chuong den khoi dong...");
+        await Task.Delay(afterPowerOnDelay, ct).ConfigureAwait(false);
         progress?.Report("");
 
         // ========================================
@@ -495,6 +505,7 @@ public class BellDeviceTestService : IBellDeviceTestService
         // ========================================
         if (_rs485Service != null && _wifiConfig != null)
         {
+            var testSequence = _wifiConfig.TestSequence;
             progress?.Report("[STEP] ========== RS485 HANDSHAKE ==========");
             
             // 5a. Ket noi RS485 neu chua ket noi
@@ -588,7 +599,7 @@ public class BellDeviceTestService : IBellDeviceTestService
                 }
             }
 
-            if (SkipWifiConfigTemporarily || !_wifiConfig.TestSequence.EnableWifiConfig)
+            if (SkipWifiConfigTemporarily || !testSequence.EnableWifiConfig)
             {
                 progress?.Report("[INFO] WiFi Config/Verify dang tam khoa - bo qua va chay LED Test.");
             }
@@ -647,11 +658,12 @@ public class BellDeviceTestService : IBellDeviceTestService
                         return results;
                     }
 
-                    progress?.Report("[INFO] Delay 500ms de cho Gateway xu ly WiFi config..."); // [OPT] 1000ms → 500ms
-                    await Task.Delay(500, ct).ConfigureAwait(false);
+                    var afterWifiConfigDelay = _wifiConfig.TestDelays.AfterWifiConfig;
+                    progress?.Report($"[INFO] Delay {afterWifiConfigDelay}ms de cho Gateway xu ly WiFi config...");
+                    await Task.Delay(afterWifiConfigDelay, ct).ConfigureAwait(false);
 
                     // 5d. Cau hinh Certificate (neu co) - Phai goi TRUOC khi set server
-                    if (_wifiConfig.TestSequence.EnableServerConfig && !string.IsNullOrEmpty(_wifiConfig.ServerConfig.DefaultUri))
+                    if (testSequence.EnableServerConfig && !string.IsNullOrEmpty(_wifiConfig.ServerConfig.DefaultUri))
                     {
                         // Gửi CA Certificate nếu có
                         if (!string.IsNullOrEmpty(_wifiConfig.ServerConfig.CaCertPath))
@@ -765,7 +777,7 @@ public class BellDeviceTestService : IBellDeviceTestService
                     }
 
                     // 5e. Cau hinh Server/MQTT (sau khi da gui cert)
-                    if (_wifiConfig.TestSequence.EnableServerConfig && !string.IsNullOrEmpty(_wifiConfig.ServerConfig.DefaultUri))
+                    if (testSequence.EnableServerConfig && !string.IsNullOrEmpty(_wifiConfig.ServerConfig.DefaultUri))
                     {
                         TestStepResult serverConfigResult;
                         try
@@ -810,62 +822,88 @@ public class BellDeviceTestService : IBellDeviceTestService
                             return results;
                         }
 
-                        progress?.Report("[INFO] Delay 500ms de cho Gateway xu ly Server config..."); // [OPT] 1000ms → 500ms
-                        await Task.Delay(500, ct).ConfigureAwait(false);
+                        var afterServerConfigDelay = _wifiConfig.TestDelays.AfterServerConfig;
+                        progress?.Report($"[INFO] Delay {afterServerConfigDelay}ms de cho Gateway xu ly Server config...");
+                        await Task.Delay(afterServerConfigDelay, ct).ConfigureAwait(false);
                     }
 
                     progress?.Report("[STEP] ========== HOAN THANH CAU HINH WIFI ==========");
                     progress?.Report("");
 
-                    // 5e. Kiem tra WiFi da connect thanh cong
-                    progress?.Report("[STEP 2.4] Kiem tra WiFi connection");
-                    progress?.Report("[INFO] Cho 2s de Gateway ket noi WiFi..."); // [OPT] 3000ms → 2000ms
-                    await Task.Delay(2000, ct).ConfigureAwait(false);
-
-                    TestStepResult wifiVerifyResult = new()
+                    if (testSequence.VerifyAfterConfig)
                     {
-                        StepName = "WiFi Verify",
-                        IsPassed = false,
-                        Message = "[ACK][FAIL] WiFi Verify - Chua thuc hien kiem tra WiFi.",
-                    };
-                    const int maxVerifyAttempts = 2;
+                        // 5e. Kiem tra WiFi da connect thanh cong
+                        progress?.Report("[STEP 2.4] Kiem tra WiFi connection");
+                        var initialWaitBeforeVerify = _wifiConfig.WifiTestSettings.InitialWaitBeforeVerify;
+                        progress?.Report($"[INFO] Cho {initialWaitBeforeVerify}ms de Gateway ket noi WiFi...");
+                        await Task.Delay(initialWaitBeforeVerify, ct).ConfigureAwait(false);
 
-                    for (int attempt = 1; attempt <= maxVerifyAttempts; attempt++)
-                    {
-                        try
+                        TestStepResult wifiVerifyResult = new()
                         {
-                            progress?.Report($"[ATTEMPT {attempt}/{maxVerifyAttempts}] Gui lenh GET_WIFIINFO (0x9A) de kiem tra...");
-                            var (connected, ssid, ip, rssi) = await _rs485Service.GetWifiInfoAsync(progress, ct).ConfigureAwait(false);
+                            StepName = "WiFi Verify",
+                            IsPassed = false,
+                            Message = "[ACK][FAIL] WiFi Verify - Chua thuc hien kiem tra WiFi.",
+                        };
+                        var maxVerifyAttempts = _wifiConfig.WifiTestSettings.VerifyConnectionRetry;
 
-                            if (connected && ssid == wifiProfile.Ssid)
+                        for (int attempt = 1; attempt <= maxVerifyAttempts; attempt++)
+                        {
+                            try
                             {
-                                var message = $"[ACK][PASS] WiFi Verify - Gateway da ket noi thanh cong!\n" +
-                                            $"  SSID: {ssid}\n" +
-                                            $"  IP: {ip}\n" +
-                                            $"  RSSI: {(rssi != 0 ? $"{rssi} dBm" : "N/A")}";
-                                progress?.Report(message);
+                                progress?.Report($"[ATTEMPT {attempt}/{maxVerifyAttempts}] Gui lenh GET_WIFIINFO (0x9A) de kiem tra...");
+                                var (connected, ssid, ip, rssi) = await _rs485Service.GetWifiInfoAsync(progress, ct).ConfigureAwait(false);
 
-                                wifiVerifyResult = new TestStepResult
+                                if (connected && ssid == wifiProfile.Ssid)
                                 {
-                                    StepName = "WiFi Verify",
-                                    IsPassed = true,
-                                    Message = message,
-                                };
-                                break;
-                            }
-                            else
-                            {
-                                if (attempt < maxVerifyAttempts)
-                                {
-                                    progress?.Report($"[INFO] Chua ket noi duoc (SSID: '{ssid}', IP: {ip}). Cho 2s va thu lai..."); // [OPT] 3000ms → 2000ms
-                                    await Task.Delay(2000, ct).ConfigureAwait(false);
+                                    var message = $"[ACK][PASS] WiFi Verify - Gateway da ket noi thanh cong!\n" +
+                                                $"  SSID: {ssid}\n" +
+                                                $"  IP: {ip}\n" +
+                                                $"  RSSI: {(rssi != 0 ? $"{rssi} dBm" : "N/A")}";
+                                    progress?.Report(message);
+
+                                    wifiVerifyResult = new TestStepResult
+                                    {
+                                        StepName = "WiFi Verify",
+                                        IsPassed = true,
+                                        Message = message,
+                                    };
+                                    break;
                                 }
                                 else
                                 {
-                                    var message = $"[ACK][FAIL] WiFi Verify - Gateway chua ket noi WiFi sau {maxVerifyAttempts} lan thu\n" +
-                                                $"  Expected SSID: {wifiProfile.Ssid}\n" +
-                                                $"  Current SSID: {ssid}\n" +
-                                                $"  IP: {ip}";
+                                    if (attempt < maxVerifyAttempts)
+                                    {
+                                        var verifyRetryDelay = _wifiConfig.WifiTestSettings.VerifyConnectionDelay;
+                                        progress?.Report($"[INFO] Chua ket noi duoc (SSID: '{ssid}', IP: {ip}). Cho {verifyRetryDelay}ms va thu lai...");
+                                        await Task.Delay(verifyRetryDelay, ct).ConfigureAwait(false);
+                                    }
+                                    else
+                                    {
+                                        var message = $"[ACK][FAIL] WiFi Verify - Gateway chua ket noi WiFi sau {maxVerifyAttempts} lan thu\n" +
+                                                    $"  Expected SSID: {wifiProfile.Ssid}\n" +
+                                                    $"  Current SSID: {ssid}\n" +
+                                                    $"  IP: {ip}";
+                                        progress?.Report(message);
+                                        wifiVerifyResult = new TestStepResult
+                                        {
+                                            StepName = "WiFi Verify",
+                                            IsPassed = false,
+                                            Message = message,
+                                        };
+                                    }
+                                }
+                            }
+                            catch (Exception ex)
+                            {
+                                if (attempt < maxVerifyAttempts)
+                                {
+                                    var verifyRetryDelay = _wifiConfig.WifiTestSettings.VerifyConnectionDelay;
+                                    progress?.Report($"[INFO] Loi khi kiem tra WiFi: {ex.Message}. Thu lai...");
+                                    await Task.Delay(verifyRetryDelay, ct).ConfigureAwait(false);
+                                }
+                                else
+                                {
+                                    var message = $"[ACK][FAIL] WiFi Verify - {ex.Message}";
                                     progress?.Report(message);
                                     wifiVerifyResult = new TestStepResult
                                     {
@@ -876,34 +914,19 @@ public class BellDeviceTestService : IBellDeviceTestService
                                 }
                             }
                         }
-                        catch (Exception ex)
+
+                        results.Add(wifiVerifyResult);
+                        progress?.Report("");
+
+                        if (!wifiVerifyResult.IsPassed)
                         {
-                            if (attempt < maxVerifyAttempts)
-                            {
-                                progress?.Report($"[INFO] Loi khi kiem tra WiFi: {ex.Message}. Thu lai..."); // [OPT] 3000ms → 2000ms
-                                await Task.Delay(2000, ct).ConfigureAwait(false);
-                            }
-                            else
-                            {
-                                var message = $"[ACK][FAIL] WiFi Verify - {ex.Message}";
-                                progress?.Report(message);
-                                wifiVerifyResult = new TestStepResult
-                                {
-                                    StepName = "WiFi Verify",
-                                    IsPassed = false,
-                                    Message = message,
-                                };
-                            }
+                            progress?.Report("[ACK][FAIL] Dung flow vi WiFi Verify that bai.");
+                            return results;
                         }
                     }
-
-                    results.Add(wifiVerifyResult);
-                    progress?.Report("");
-
-                    if (!wifiVerifyResult.IsPassed)
+                    else
                     {
-                        progress?.Report("[ACK][FAIL] Dung flow vi WiFi Verify that bai.");
-                        return results;
+                        progress?.Report("[INFO] WiFi Verify da tat theo cau hinh Bell.");
                     }
                 }
             }
@@ -923,7 +946,8 @@ public class BellDeviceTestService : IBellDeviceTestService
                     progress,
                     ct);
 
-                await Task.Delay(150, ct).ConfigureAwait(false);
+                var beforeLedTestDelay = _wifiConfig?.TestDelays.BeforeLedTest ?? 150;
+                await Task.Delay(beforeLedTestDelay, ct).ConfigureAwait(false);
                 ledCommandResult = await _rs485Service.RunLedSelfTestAsync(progress, ct).ConfigureAwait(false);
                 ledRoiResult = await ledRoiTask.ConfigureAwait(false);
             }
@@ -964,19 +988,10 @@ public class BellDeviceTestService : IBellDeviceTestService
             }
 
             // ❌ REMOVED: Buzzer Test (TC_BELL_02) đã bị xóa theo yêu cầu
-            // progress?.Report("[INFO] LED Test PASS: delay 1s truoc khi chay Buzzer Test.");
-            // await Task.Delay(1000, ct).ConfigureAwait(false);
-            // progress?.Report("[STEP 2.4] Buzzer Test - RS485 buzzer_self_test (0x11) + ReadSensorSignal (0x0A)");
-            // var buzzerResult = await RunNewBuzzerTestAsync(progress, ct).ConfigureAwait(false);
-            // results.Add(buzzerResult);
-            // if (!buzzerResult.IsPassed)
-            // {
-            //     progress?.Report("[ACK][FAIL] Dung flow vi Buzzer Test that bai.");
-            //     return results;
-            // }
 
-            progress?.Report("[INFO] LED Test PASS: delay 300ms truoc khi chay NTC Test."); // [OPT] 1000ms → 300ms
-            await Task.Delay(300, ct).ConfigureAwait(false);
+            var afterLedTestDelay = _wifiConfig?.TestDelays.AfterLedTest ?? 300;
+            progress?.Report($"[INFO] LED Test PASS: delay {afterLedTestDelay}ms truoc khi chay NTC Test.");
+            await Task.Delay(afterLedTestDelay, ct).ConfigureAwait(false);
 
             progress?.Report("[STEP 2.5] NTC Test - Doc nhiet do qua RS485 GET_TEMPERATURE (0x8D)");
             var ntcResult = await RunNtcTemperatureTestAsync(progress, ct).ConfigureAwait(false);
@@ -988,8 +1003,9 @@ public class BellDeviceTestService : IBellDeviceTestService
                 return results;
             }
 
-            progress?.Report("[INFO] NTC Test PASS: delay 300ms truoc khi chay WiFi Link Test."); // [OPT] 1000ms → 300ms
-            await Task.Delay(300, ct).ConfigureAwait(false);
+            var afterNtcTestDelay = _wifiConfig?.TestDelays.AfterNtcTest ?? 300;
+            progress?.Report($"[INFO] NTC Test PASS: delay {afterNtcTestDelay}ms truoc khi chay WiFi Link Test.");
+            await Task.Delay(afterNtcTestDelay, ct).ConfigureAwait(false);
 
             progress?.Report("[STEP 2.6] WiFi Link Test - RS485 wifi_link (0x20)");
             var wifiLinkResult = await RunWifiLinkTestAsync(progress, ct).ConfigureAwait(false);
@@ -1001,8 +1017,9 @@ public class BellDeviceTestService : IBellDeviceTestService
                 return results;
             }
 
-            progress?.Report("[INFO] WiFi Link Test PASS: delay 300ms truoc khi chay Button Test."); // [OPT] 1000ms → 300ms
-            await Task.Delay(300, ct).ConfigureAwait(false);
+            var afterWifiLinkTestDelay = _wifiConfig?.TestDelays.AfterWifiLinkTest ?? 300;
+            progress?.Report($"[INFO] WiFi Link Test PASS: delay {afterWifiLinkTestDelay}ms truoc khi chay Button Test.");
+            await Task.Delay(afterWifiLinkTestDelay, ct).ConfigureAwait(false);
 
             progress?.Report("[STEP 2.7] Button Test - ButtonBell1/2/3 + RS485 button_idle (0x13)");
             var buttonResult = await RunBellButtonTestAsync(progress, ct).ConfigureAwait(false);
@@ -1014,8 +1031,9 @@ public class BellDeviceTestService : IBellDeviceTestService
                 return results;
             }
 
-            progress?.Report("[INFO] Button Test PASS: delay 500ms truoc khi chay Relay Test."); // [OPT] 3000ms → 500ms
-            await Task.Delay(500, ct).ConfigureAwait(false);
+            var afterButtonTestDelay = _wifiConfig?.TestDelays.AfterButtonTest ?? 500;
+            progress?.Report($"[INFO] Button Test PASS: delay {afterButtonTestDelay}ms truoc khi chay Relay Test.");
+            await Task.Delay(afterButtonTestDelay, ct).ConfigureAwait(false);
 
             progress?.Report("[STEP 2.8] Relay Test - Check Input2/3 IDLE → RS485 relay_on → Check Input2/3 ACTIVE");
             var relayResult = await RunRelayTestAsync(progress, ct).ConfigureAwait(false);
@@ -1030,10 +1048,11 @@ public class BellDeviceTestService : IBellDeviceTestService
             // ========================================
             // WDI Test - Watchdog Input Test
             // ========================================
-            progress?.Report("[INFO] Relay Test PASS: delay 300ms truoc khi chay WDI Test."); // [OPT] 1000ms → 300ms
-            await Task.Delay(300, ct).ConfigureAwait(false);
+            var afterRelayTestDelay = _wifiConfig?.TestDelays.AfterRelayTest ?? 300;
+            progress?.Report($"[INFO] Relay Test PASS: delay {afterRelayTestDelay}ms truoc khi chay WDI Test.");
+            await Task.Delay(afterRelayTestDelay, ct).ConfigureAwait(false);
 
-            progress?.Report("[STEP 2.10] WDI Test - gui TestButton 0x02, delay 3s, gui CloseWdi ON, cho ACK 5s");
+            progress?.Report("[STEP 2.10] WDI Test - gui CloseWdi ON, sau do gui ReadSensorSignal");
             var wdiResult = await RunWdiTestAsync(roi1, buttonRois, progress, ct).ConfigureAwait(false);
             results.Add(wdiResult);
 
@@ -1043,8 +1062,9 @@ public class BellDeviceTestService : IBellDeviceTestService
                 return results;
             }
 
-            progress?.Report("[INFO] WDI Test PASS: delay 300ms truoc khi ket thuc flow."); // [OPT] 1000ms → 300ms
-            await Task.Delay(300, ct).ConfigureAwait(false);
+            var afterWdiTestDelay = _wifiConfig?.TestDelays.AfterWdiTest ?? 300;
+            progress?.Report($"[INFO] WDI Test PASS: delay {afterWdiTestDelay}ms truoc khi ket thuc flow.");
+            await Task.Delay(afterWdiTestDelay, ct).ConfigureAwait(false);
         }
         else
         {
@@ -1101,8 +1121,8 @@ public class BellDeviceTestService : IBellDeviceTestService
 
     private async Task<TestStepResult> RunNtcTemperatureTestAsync(IProgress<string>? progress, CancellationToken ct)
     {
-        const int minNormalTemperatureC = 15;
-        const int maxNormalTemperatureC = 45;
+        var minNormalTemperatureC = _testSettings.NtcMinTemperatureC;
+        var maxNormalTemperatureC = _testSettings.NtcMaxTemperatureC;
 
         try
         {
@@ -1135,8 +1155,7 @@ public class BellDeviceTestService : IBellDeviceTestService
 
     private async Task<TestStepResult> RunWifiLinkTestAsync(IProgress<string>? progress, CancellationToken ct)
     {
-        const int maxRetries = 4;
-        const int retryDelayMs = 1000;
+        var maxRetries = _wifiConfig?.WifiTestSettings.WifiLinkMaxAttempts ?? 4;
 
         for (int attempt = 1; attempt <= maxRetries; attempt++)
         {
@@ -1144,8 +1163,9 @@ public class BellDeviceTestService : IBellDeviceTestService
             {
                 if (attempt > 1)
                 {
-                    progress?.Report($"[RETRY] WiFi Link Test - Attempt {attempt}/{maxRetries} after {retryDelayMs}ms delay");
-                    await Task.Delay(retryDelayMs, ct).ConfigureAwait(false);
+                    var wifiLinkRetryDelay = _wifiConfig?.TestDelays.WifiLinkTestRetryDelay ?? 1000;
+                    progress?.Report($"[RETRY] WiFi Link Test - Attempt {attempt}/{maxRetries} after {wifiLinkRetryDelay}ms delay");
+                    await Task.Delay(wifiLinkRetryDelay, ct).ConfigureAwait(false);
                 }
                 else
                 {
@@ -1218,15 +1238,8 @@ public class BellDeviceTestService : IBellDeviceTestService
     }
 
     /// <summary>
-    /// 🆕 NEW: Gộp Relay1 và Relay2 test thành 1 test duy nhất "Relay Test".
-    /// 
-    /// Logic:
-    /// 1. Check Input2 IDLE (expect HIGH = 0x01)
-    /// 2. Check Input3 IDLE (expect HIGH = 0x01)  
-    /// 3. RS485 relay_on (0x16)
-    /// 4. Check Input2 ACTIVE (expect LOW = 0x00)
-    /// 5. Check Input3 ACTIVE (expect LOW = 0x00)
-    /// 6. RS485 relay_off (0x17) cleanup
+    /// Kiểm tra Input2 theo chuỗi HIGH → LOW → HIGH khi bật rồi tắt relay.
+    /// Input3 chỉ dùng để ghi log tham khảo.
     /// </summary>
     private async Task<TestStepResult> RunRelayTestAsync(
         IProgress<string>? progress,
@@ -1247,8 +1260,9 @@ public class BellDeviceTestService : IBellDeviceTestService
             progress?.Report($"[STEP 0/4] {stepName}: Pre-cleanup - Gui RS485 relay_off (no-ACK)");
             try
             {
+                var relayPreCleanupDelay = _wifiConfig?.TestDelays.RelayTestPreCleanup ?? 200;
                 await _rs485Service!.SendRelayOffNoAckAsync(progress, ct).ConfigureAwait(false);
-                await Task.Delay(200, ct).ConfigureAwait(false); // [OPT] 500ms → 200ms
+                await Task.Delay(relayPreCleanupDelay, ct).ConfigureAwait(false);
                 progress?.Report($"[INFO] {stepName}: Pre-cleanup relay_off da gui");
             }
             catch (Exception ex)
@@ -1259,12 +1273,12 @@ public class BellDeviceTestService : IBellDeviceTestService
             // ========================================
             // PHẦN 1: Kiểm tra Relay IDLE (chưa có relay_on)
             // ========================================
-            progress?.Report($"[STEP 1/4] {stepName}: Kiem tra Input2/3 IDLE (expect HIGH = 0x01, relay chua active)");
+            progress?.Report($"[STEP 1/4] {stepName}: Kiem tra Input2 IDLE (expect HIGH = 0x01, relay chua active)");
 
             // 1.1: Read Input2 (index 0x02) - expect HIGH
             progress?.Report($"[INFO] {stepName}: Gui G6T Read Input2 (index 0x02), expect HIGH = 0x01");
             using var input2IdleCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            input2IdleCts.CancelAfter(TimeSpan.FromSeconds(3)); // timeout 3s, tránh treo _ackTimeout 15s
+            input2IdleCts.CancelAfter(_testSettings.RelayInputTimeoutMs);
             var input2IdleResponse = await _testOrchestrator.ReadInput1Async(input2IdleCts.Token).ConfigureAwait(false); // ReadInput1Async = index 0x02
             progress?.Report($"[TX][G6T] {BitConverter.ToString(input2IdleResponse.TxFrame).Replace("-", " ")}");
             progress?.Report($"[RX][G6T] {BitConverter.ToString(input2IdleResponse.RxFrame).Replace("-", " ")}");
@@ -1273,41 +1287,34 @@ public class BellDeviceTestService : IBellDeviceTestService
             {
                 var failMessage = $"[ACK][FAIL] {stepName} - Input2 IDLE khong PASS. Expected HIGH (0x01): {BitConverter.ToString(rxInputHigh).Replace("-", " ")}, Got: {BitConverter.ToString(input2IdleResponse.RxFrame).Replace("-", " ")}";
                 progress?.Report(failMessage);
+                await SendRelayOffCleanupAsync(stepName, progress, ct).ConfigureAwait(false);
                 return new TestStepResult { StepName = stepName, IsPassed = false, Message = failMessage };
             }
+            var relayBetweenReadsDelay = _wifiConfig?.TestDelays.RelayTestBetweenInputReads ?? 200;
             progress?.Report($"[ACK][PASS] {stepName} - Input2 IDLE = HIGH (0x01), relay chua active");
-            await Task.Delay(200, ct).ConfigureAwait(false); // [OPT] 500ms → 200ms
+            await Task.Delay(relayBetweenReadsDelay, ct).ConfigureAwait(false);
 
-            // 1.2: Read Input3 (index 0x03) - CHỈ ĐỌC, KHÔNG KIỂM TRA (do Input3 có thể có logic khác)
-            progress?.Report($"[INFO] {stepName}: Gui G6T Read Input3 (index 0x03) - chi doc trang thai hien tai");
-            using var input3IdleCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            input3IdleCts.CancelAfter(TimeSpan.FromSeconds(3)); // timeout 3s, tránh treo _ackTimeout 15s
-            var input3IdleResponse = await _testOrchestrator.ReadInput2Async(input3IdleCts.Token).ConfigureAwait(false); // ReadInput2Async = index 0x03
-            progress?.Report($"[TX][G6T] {BitConverter.ToString(input3IdleResponse.TxFrame).Replace("-", " ")}");
-            progress?.Report($"[RX][G6T] {BitConverter.ToString(input3IdleResponse.RxFrame).Replace("-", " ")}");
-
-            // Lưu trạng thái Input3 ban đầu để so sánh sau
-            var input3IdleValue = input3IdleResponse.RxFrame[6]; // Byte thứ 7 là giá trị (0x00 hoặc 0x01)
-            progress?.Report($"[INFO] {stepName} - Input3 IDLE state: 0x{input3IdleValue:X2} (se kiem tra thay doi sau relay_on)");
-            await Task.Delay(200, ct).ConfigureAwait(false); // [OPT] 500ms → 200ms
+            await LogRelayInput3Async(stepName, "IDLE", _testSettings.RelayInputTimeoutMs, progress, ct).ConfigureAwait(false);
+            await Task.Delay(relayBetweenReadsDelay, ct).ConfigureAwait(false);
 
             // ========================================
             // PHẦN 2: RS485 relay_on — fire-and-forget (Gateway không gửi ACK)
             // ========================================
             progress?.Report($"[STEP 2/4] {stepName}: Gui RS485 relay_on (0x16) toi DT COM (no-ACK)");
             await _rs485Service!.SendRelayOnNoAckAsync(progress, ct).ConfigureAwait(false);
-            progress?.Report($"[INFO] {stepName}: relay_on da gui, delay 1500ms cho relay dong truoc khi doc Input2/3"); // [OPT] 3000ms → 1500ms
-            await Task.Delay(1500, ct).ConfigureAwait(false);
+            var relayAfterRelayOnDelay = _wifiConfig?.TestDelays.RelayTestAfterRelayOn ?? 1500;
+            progress?.Report($"[INFO] {stepName}: relay_on da gui, delay {relayAfterRelayOnDelay}ms cho relay dong truoc khi doc Input2/3");
+            await Task.Delay(relayAfterRelayOnDelay, ct).ConfigureAwait(false);
 
             // ========================================
             // PHẦN 3: Kiểm tra Relay ACTIVE (sau relay_on)
             // ========================================
-            progress?.Report($"[STEP 3/4] {stepName}: Kiem tra Input2/3 ACTIVE (expect LOW = 0x00, relay da active)");
+            progress?.Report($"[STEP 3/4] {stepName}: Kiem tra Input2 ACTIVE (expect LOW = 0x00, relay da active)");
 
             // 3.1: Read Input2 (index 0x02) - expect LOW
             progress?.Report($"[INFO] {stepName}: Gui G6T Read Input2 (index 0x02), expect LOW = 0x00");
             using var input2ActiveCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            input2ActiveCts.CancelAfter(TimeSpan.FromSeconds(3)); // timeout 3s, tránh treo _ackTimeout 15s
+            input2ActiveCts.CancelAfter(_testSettings.RelayInputTimeoutMs);
             var input2ActiveResponse = await _testOrchestrator.ReadInput1Async(input2ActiveCts.Token).ConfigureAwait(false); // ReadInput1Async = index 0x02
             progress?.Report($"[TX][G6T] {BitConverter.ToString(input2ActiveResponse.TxFrame).Replace("-", " ")}");
             progress?.Report($"[RX][G6T] {BitConverter.ToString(input2ActiveResponse.RxFrame).Replace("-", " ")}");
@@ -1324,53 +1331,15 @@ public class BellDeviceTestService : IBellDeviceTestService
             }
             progress?.Report($"[ACK][PASS] {stepName} - Input2 ACTIVE = LOW (0x00), relay da active");
 
-            // 3.2: Read Input3 (index 0x03) - CHỈ LOG, KHÔNG KIỂM TRA (Input3 không phản hồi relay)
-            // Dùng timeout 2s riêng — step này chỉ để tham khảo, không ảnh hưởng kết quả
-            progress?.Report($"[INFO] {stepName}: Gui G6T Read Input3 (index 0x03) - chi log, khong kiem tra");
-            try
-            {
-                using var input3Cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                input3Cts.CancelAfter(TimeSpan.FromSeconds(2));
-                var input3ActiveResponse = await _testOrchestrator.ReadInput2Async(input3Cts.Token).ConfigureAwait(false);
-                var input3ActiveValue = input3ActiveResponse.RxFrame[6];
-                progress?.Report($"[TX][G6T] {BitConverter.ToString(input3ActiveResponse.TxFrame).Replace("-", " ")}");
-                progress?.Report($"[RX][G6T] {BitConverter.ToString(input3ActiveResponse.RxFrame).Replace("-", " ")}");
-                progress?.Report($"[INFO] {stepName} - Input3 ACTIVE state: 0x{input3ActiveValue:X2} (chi tham khao, khong anh huong ket qua)");
-            }
-            catch
-            {
-                progress?.Report($"[INFO] {stepName} - Input3 doc loi, bo qua");
-            }
-
-            // ========================================
-            // CLEANUP: RS485 relay_off
-            // ========================================
-            await SendRelayOffCleanupAsync(stepName, progress, ct).ConfigureAwait(false);
-
-            var passMessage = $"[ACK][PASS] {stepName} - Input2 IDLE=HIGH, relay_on OK, Input2 ACTIVE=LOW, relay_off OK";
-            progress?.Report(passMessage);
-
-            return new TestStepResult
-            {
-                StepName = stepName,
-                IsPassed = true,
-                Message = passMessage,
-            };
+            await LogRelayInput3Async(stepName, "ACTIVE", _testSettings.RelayInput3ActiveTimeoutMs, progress, ct).ConfigureAwait(false);
+            return await VerifyRelayReleasedAsync(stepName, rxInputHigh, rxInputLow, progress, ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is OperationCanceledException or TimeoutException or InvalidDataException or InvalidOperationException or HardwareException)
         {
             var failMessage = $"[ACK][FAIL] {stepName} - Exception: {ex.Message}";
             progress?.Report(failMessage);
             
-            // Cleanup attempt
-            try
-            {
-                await SendRelayOffCleanupAsync(stepName, progress, ct).ConfigureAwait(false);
-            }
-            catch 
-            { 
-                // Ignore cleanup errors
-            }
+            await SendRelayOffCleanupAsync(stepName, progress, ct).ConfigureAwait(false);
 
             return new TestStepResult
             {
@@ -1381,16 +1350,86 @@ public class BellDeviceTestService : IBellDeviceTestService
         }
     }
 
-    /// <summary>
-    /// Helper method: Gửi relay_off cleanup — no-ACK, delay 0.5s.
-    /// </summary>
+    private async Task LogRelayInput3Async(
+        string stepName, string phase, int timeoutMs, IProgress<string>? progress, CancellationToken ct)
+    {
+        progress?.Report($"[INFO] {stepName}: Doc Input3 {phase} (index 0x03) de tham khao.");
+        try
+        {
+            using var input3Cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            input3Cts.CancelAfter(timeoutMs);
+            var response = await _testOrchestrator.ReadInput2Async(input3Cts.Token).ConfigureAwait(false);
+            progress?.Report($"[TX][G6T] {BitConverter.ToString(response.TxFrame).Replace("-", " ")}");
+            progress?.Report($"[RX][G6T] {BitConverter.ToString(response.RxFrame).Replace("-", " ")}");
+            if (response.RxFrame.Length > 6)
+                progress?.Report($"[INFO] {stepName} - Input3 {phase} = 0x{response.RxFrame[6]:X2} (tham khao).");
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            progress?.Report($"[WARN] {stepName} - Khong doc duoc Input3 {phase}: {ex.Message}");
+        }
+    }
+
+    private async Task<TestStepResult> VerifyRelayReleasedAsync(
+        string stepName, byte[] rxInputHigh, byte[] rxInputLow, IProgress<string>? progress, CancellationToken ct)
+    {
+        progress?.Report($"[STEP 4/4] {stepName}: Gui RS485 relay_off (0x17, no-ACK), sau do xac nhan Input2 HIGH.");
+        try
+        {
+            await _rs485Service!.SendRelayOffNoAckAsync(progress, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            var message = $"[ACK][FAIL] {stepName} - Loi gui relay_off: {ex.Message}";
+            progress?.Report(message);
+            return new TestStepResult { StepName = stepName, IsPassed = false, Message = message };
+        }
+
+        var afterOffDelay = _wifiConfig?.TestDelays.RelayTestAfterRelayOff ?? 200;
+        progress?.Report($"[INFO] {stepName}: Cho {afterOffDelay}ms sau relay_off truoc khi doc lai Input2.");
+        await Task.Delay(afterOffDelay, ct).ConfigureAwait(false);
+
+        G6TResponse response;
+        try
+        {
+            using var input2Cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            input2Cts.CancelAfter(_testSettings.RelayInputTimeoutMs);
+            response = await _testOrchestrator.ReadInput1Async(input2Cts.Token).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested && ex is (TimeoutException or OperationCanceledException))
+        {
+            var message = $"[ACK][FAIL] {stepName} - Timeout doc Input2 sau relay_off (gioi han {_testSettings.RelayInputTimeoutMs}ms), chua xac nhan relay da nha.";
+            progress?.Report(message);
+            return new TestStepResult { StepName = stepName, IsPassed = false, Message = message };
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested && ex is (InvalidDataException or InvalidOperationException or HardwareException))
+        {
+            var message = $"[ACK][FAIL] {stepName} - Loi doc Input2 sau relay_off: {ex.Message}";
+            progress?.Report(message);
+            return new TestStepResult { StepName = stepName, IsPassed = false, Message = message };
+        }
+
+        progress?.Report($"[TX][G6T] {BitConverter.ToString(response.TxFrame).Replace("-", " ")}");
+        var rxFrame = BitConverter.ToString(response.RxFrame).Replace("-", " ");
+        progress?.Report($"[RX][G6T] {rxFrame}");
+        var released = response.RxFrame.SequenceEqual(rxInputHigh);
+        var resultMessage = released
+            ? $"[ACK][PASS] {stepName} - Input2 HIGH (IDLE) -> LOW (ACTIVE) -> HIGH (relay da nha)."
+            : response.RxFrame.SequenceEqual(rxInputLow)
+                ? $"[ACK][FAIL] {stepName} - Input2 van LOW (0x00) sau relay_off, relay chua nha."
+                : $"[ACK][FAIL] {stepName} - Frame Input2 sau relay_off khong hop le. RX: {rxFrame}";
+        progress?.Report(resultMessage);
+        return new TestStepResult { StepName = stepName, IsPassed = released, Message = resultMessage };
+    }
+
     private async Task SendRelayOffCleanupAsync(string context, IProgress<string>? progress, CancellationToken ct)
     {
         try
         {
-            progress?.Report($"[CLEANUP] {context}: gui RS485 relay_off (0x17) no-ACK, delay 200ms."); // [OPT] 500ms → 200ms
+            var relayCleanupDelay = _wifiConfig?.TestDelays.RelayTestPreCleanup ?? 200;
+            progress?.Report($"[CLEANUP] {context}: gui RS485 relay_off (0x17) no-ACK, delay {relayCleanupDelay}ms.");
             await _rs485Service!.SendRelayOffNoAckAsync(progress, ct).ConfigureAwait(false);
-            await Task.Delay(200, ct).ConfigureAwait(false);
+            await Task.Delay(relayCleanupDelay, ct).ConfigureAwait(false);
             progress?.Report($"[INFO] {context}: relay_off da gui.");
         }
         catch (Exception ex)
@@ -1405,42 +1444,46 @@ public class BellDeviceTestService : IBellDeviceTestService
         IProgress<string>? progress,
         CancellationToken ct)
     {
-        var result = await RunWdiTestCoreAsync(progress, ct).ConfigureAwait(false);
-
-        // Khi FAIL: delay 2s để G6T ổn định trước khi cleanup
-        // Khi PASS: gửi CloseWdi OFF ngay, không cần delay
-        if (!result.IsPassed)
-        {
-            progress?.Report("[INFO] WDI Test: delay 2s de G6T on dinh truoc khi gui CloseWdi OFF cleanup.");
-            await Task.Delay(2000, ct).ConfigureAwait(false);
-        }
-
-        progress?.Report("[INFO] WDI Test: gui CloseWdi OFF truoc khi ket thuc (du PASS hay FAIL).");
+        ct.ThrowIfCancellationRequested();
         try
         {
-            await SendCloseWdiOffAsync("CloseWdi OFF Cleanup", progress, ct).ConfigureAwait(false);
-        }
-        catch
-        {
-            // Ignore cleanup errors
-        }
+            var result = await RunWdiTestCoreAsync(progress, ct).ConfigureAwait(false);
+            if (!result.IsPassed)
+            {
+                var wdiCleanupDelay = _wifiConfig?.TestDelays.WdiTestBeforeCleanup ?? 2000;
+                progress?.Report($"[INFO] WDI Test: delay {wdiCleanupDelay}ms de G6T on dinh truoc khi gui CloseWdi OFF cleanup.");
+                await Task.Delay(wdiCleanupDelay, ct).ConfigureAwait(false);
+            }
 
-        return result;
+            return result;
+        }
+        finally
+        {
+            progress?.Report("[INFO] WDI Test: gui CloseWdi OFF truoc khi ket thuc.");
+            try
+            {
+                await SendCloseWdiOffAsync("CloseWdi OFF Cleanup", progress, CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                progress?.Report($"[WARN] WDI Test: CloseWdi OFF cleanup loi: {ex.Message}");
+            }
+        }
     }
 
     /// <summary>
     /// Flow WDI Test:
     ///   Bước 1: CloseWdi ON (0x04 01) — FAIL ngay nếu không ACK
-    ///   Bước 2: ReadSensorSignal (0x0A) — retry tối đa 7 lần, timeout 2s/lần
+    ///   Bước 2: ReadSensorSignal (0x0A) — số lần thử và timeout theo cấu hình Bell
     ///     - Status=0x06 → PASS
-    ///     - Status=0x15 / giá trị khác / timeout / lỗi → thử lại, hết 7 lần → FAIL
+    ///     - Status=0x15 / giá trị khác / timeout / lỗi → thử lại đến khi hết số lần thử
     /// </summary>
     private async Task<TestStepResult> RunWdiTestCoreAsync(
         IProgress<string>? progress,
         CancellationToken ct)
     {
-        const int MaxSensorRetries = 7;
-        const int SensorTimeoutMs = 2000;
+        var maxSensorAttempts = _testSettings.WdiSensorMaxAttempts;
+        var sensorTimeoutMs = _testSettings.WdiSensorTimeoutMs;
 
         // ========================================
         // Bước 1: CloseWdi ON (0x04 01)
@@ -1453,7 +1496,8 @@ public class BellDeviceTestService : IBellDeviceTestService
             wdiOnCts.CancelAfter(_ackTimeout);
             closeWdiOnResponse = await _testOrchestrator.SetWdiAsync(true, wdiOnCts.Token).ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is OperationCanceledException or TimeoutException or HardwareException or InvalidOperationException or InvalidDataException)
+        catch (Exception ex) when (!ct.IsCancellationRequested &&
+            ex is (OperationCanceledException or TimeoutException or HardwareException or InvalidOperationException or InvalidDataException))
         {
             var exMsg = $"[ACK][FAIL] WDI Test - CloseWdi ON exception: {ex.Message}";
             progress?.Report(exMsg);
@@ -1473,44 +1517,46 @@ public class BellDeviceTestService : IBellDeviceTestService
         progress?.Report("[INFO] WDI Test: CloseWdi ON PASS.");
 
         // ========================================
-        // Bước 2: ReadSensorSignal (0x0A) — retry tối đa 3 lần
+        // Bước 2: ReadSensorSignal (0x0A)
         // ========================================
-        progress?.Report($"[STEP] WDI Test - Buoc 2: gui ReadSensorSignal (0x0A), toi da {MaxSensorRetries} lan, timeout {SensorTimeoutMs}ms/lan.");
+        progress?.Report($"[STEP] WDI Test - Buoc 2: gui ReadSensorSignal (0x0A), toi da {maxSensorAttempts} lan, timeout {sensorTimeoutMs}ms/lan.");
 
-        for (int attempt = 1; attempt <= MaxSensorRetries; attempt++)
+        for (int attempt = 1; attempt <= maxSensorAttempts; attempt++)
         {
-            progress?.Report($"[ATTEMPT {attempt}/{MaxSensorRetries}] WDI Test: gui ReadSensorSignal (0x0A).");
+            ct.ThrowIfCancellationRequested();
+            progress?.Report($"[ATTEMPT {attempt}/{maxSensorAttempts}] WDI Test: gui ReadSensorSignal (0x0A).");
             try
             {
-                using var sensorCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                sensorCts.CancelAfter(SensorTimeoutMs);
-
                 progress?.Report("[TX][G6T] 1F 2F 3F FF 00 0A 00 E5");
-                var response = await _testOrchestrator.ReadSensorSignalAsync(sensorCts.Token).ConfigureAwait(false);
+                var response = await _testOrchestrator.ReadSensorSignalAsync(
+                    TimeSpan.FromMilliseconds(sensorTimeoutMs), ct).ConfigureAwait(false);
 
                 progress?.Report($"[RX][G6T] {BitConverter.ToString(response.RxFrame).Replace("-", " ")}");
                 progress?.Report($"[INFO] WDI Test: CommandId=0x{(byte)response.CommandId:X2}, Status=0x{(byte)response.Status:X2}");
 
                 if ((byte)response.Status == 0x06)
                 {
-                    var passMsg = $"[ACK][PASS] WDI Test - Status=0x06 PASS (lan {attempt}/{MaxSensorRetries}).";
+                    var passMsg = $"[ACK][PASS] WDI Test - Status=0x06 PASS (lan {attempt}/{maxSensorAttempts}).";
                     progress?.Report(passMsg);
                     return new TestStepResult { StepName = "WDI Test", IsPassed = true, Message = passMsg };
                 }
 
-                progress?.Report($"[INFO] WDI Test: Status=0x{(byte)response.Status:X2} - chua PASS, lan {attempt}/{MaxSensorRetries}.");
+                progress?.Report($"[INFO] WDI Test: Status=0x{(byte)response.Status:X2} - chua PASS, lan {attempt}/{maxSensorAttempts}.");
             }
-            catch (OperationCanceledException)
+            catch (TimeoutException)
             {
-                progress?.Report($"[INFO] WDI Test: ReadSensorSignal timeout {SensorTimeoutMs}ms lan {attempt}/{MaxSensorRetries}.");
+                ct.ThrowIfCancellationRequested();
+                progress?.Report($"[INFO] WDI Test: ReadSensorSignal timeout {sensorTimeoutMs}ms lan {attempt}/{maxSensorAttempts}.");
             }
             catch (Exception ex)
             {
-                progress?.Report($"[INFO] WDI Test: ReadSensorSignal loi lan {attempt}/{MaxSensorRetries}: {ex.Message}.");
+                ct.ThrowIfCancellationRequested();
+                progress?.Report($"[INFO] WDI Test: ReadSensorSignal loi lan {attempt}/{maxSensorAttempts}: {ex.Message}.");
             }
         }
 
-        var finalFailMsg = $"[ACK][FAIL] WDI Test - khong nhan duoc Status=0x06 sau {MaxSensorRetries} lan thu.";
+        ct.ThrowIfCancellationRequested();
+        var finalFailMsg = $"[ACK][FAIL] WDI Test - khong nhan duoc Status=0x06 sau {maxSensorAttempts} lan thu.";
         progress?.Report(finalFailMsg);
         return new TestStepResult { StepName = "WDI Test", IsPassed = false, Message = finalFailMsg };
     }
@@ -1519,10 +1565,11 @@ public class BellDeviceTestService : IBellDeviceTestService
     /// Gộp 3 bài test Button thành 1 test duy nhất.
     /// Bật/tắt 3 button CÙNG LÚC bằng frame 0x0B (ON) / 0x0C (OFF).
     /// Flow:
-    /// 1. RS485 button_idle 0x13 → Expect PASS (KHÔNG bị kẹt)
+    /// 1. RS485 button_idle 0x13 → PASS và en=111 press=000/000
     /// 2. G6T Button3On (0x0B) → bật 3 button cùng lúc, chờ ACK
-    /// 3. RS485 button_idle 0x13 → Expect FAIL (BỊ KẸT - có button ON)
+    /// 3. RS485 button_idle 0x13 → FAIL và en=111 press=111/111
     /// 4. G6T Button3Off (0x0C) → tắt 3 button cùng lúc, chờ ACK
+    /// 5. RS485 button_idle 0x13 → PASS và en=111 press=000/000
     /// </summary>
     private async Task<TestStepResult> RunBellButtonTestAsync(IProgress<string>? progress, CancellationToken ct)
     {
@@ -1531,16 +1578,16 @@ public class BellDeviceTestService : IBellDeviceTestService
             // ========================================
             // BƯỚC 1: RS485 button_idle - Kiểm tra KHÔNG bị kẹt
             // ========================================
-            progress?.Report("[STEP 1/4] Button Test: RS485 button_idle (0x13) - kiem tra nut KHONG bi ket (expect PASS)");
-            var initialIdleResult = await _rs485Service!.RunButtonIdleTestAsync(
-                Gl302ATestResultStatus.Pass,
+            progress?.Report("[STEP 1/5] Button Test: RS485 button_idle (0x13) - cho Status=Pass, en=111 press=000/000.");
+            var initialIdleResult = await _rs485Service!.VerifyBellButtonInputsAsync(
+                pressed: false,
                 "Initial check (no stuck)",
                 progress,
                 ct).ConfigureAwait(false);
 
             if (!initialIdleResult.IsPassed)
             {
-                var failMessage = $"[ACK][FAIL] Button Test - RS485 button_idle ban dau khong PASS (co nut bi ket truoc khi test). {initialIdleResult.Message}";
+                var failMessage = $"[ACK][FAIL] Button Test - Khong xac nhan du ca 3 nut o trang thai nghi truoc khi bat. {initialIdleResult.Message}";
                 progress?.Report(failMessage);
                 return new TestStepResult
                 {
@@ -1550,14 +1597,15 @@ public class BellDeviceTestService : IBellDeviceTestService
                 };
             }
 
-            progress?.Report("[ACK][PASS] Button Test Step 1 - RS485 button_idle ban dau PASS (khong co nut bi ket)");
-            progress?.Report("[INFO] Delay 1s truoc khi gui Button3On (bat 3 nut cung luc).");
-            await Task.Delay(500, ct).ConfigureAwait(false); // [OPT] 1000ms → 500ms
+            progress?.Report("[INFO] Button Test: da xac nhan ca 3 nut o trang thai nghi truoc khi bat.");
+            var beforeButton3OnDelay = _wifiConfig?.TestDelays.ButtonTestBeforeButton3On ?? 500;
+            progress?.Report($"[INFO] Delay {beforeButton3OnDelay}ms truoc khi gui Button3On (bat 3 nut cung luc).");
+            await Task.Delay(beforeButton3OnDelay, ct).ConfigureAwait(false);
 
             // ========================================
             // BƯỚC 2: G6T Button3On (0x0B) — bật 3 button CÙNG LÚC
             // ========================================
-            progress?.Report("[STEP 2/4] Button Test: G6T Button3On (0x0B) - bat 3 button cung luc");
+            progress?.Report("[STEP 2/5] Button Test: G6T Button3On (0x0B) - bat 3 button cung luc");
             var btn3OnResponse = await _g6tAdapter.Button3OnAsync(ct).ConfigureAwait(false);
             progress?.Report($"[TX][G6T] {BitConverter.ToString(btn3OnResponse.TxFrame).Replace("-", " ")}");
             progress?.Report($"[RX][G6T] {BitConverter.ToString(btn3OnResponse.RxFrame).Replace("-", " ")}");
@@ -1566,7 +1614,7 @@ public class BellDeviceTestService : IBellDeviceTestService
             {
                 var failMessage = $"[ACK][FAIL] Button Test - G6T Button3On that bai: Status=0x{(byte)btn3OnResponse.Status:X2}";
                 progress?.Report(failMessage);
-                await CleanupButtonsOnFailureAsync(progress, ct).ConfigureAwait(false);
+                await SendButton3OffAsync(progress, ct).ConfigureAwait(false);
                 return new TestStepResult
                 {
                     StepName = "Button Test",
@@ -1575,25 +1623,26 @@ public class BellDeviceTestService : IBellDeviceTestService
                 };
             }
 
-            progress?.Report("[ACK][PASS] Button3On - G6T ACK OK (3 nut da bat cung luc)");
-            progress?.Report("[INFO] Delay 1000ms sau khi bat 3 nut truoc khi kiem tra button_idle."); // [OPT] 2000ms → 1000ms
-            await Task.Delay(1000, ct).ConfigureAwait(false);
+            progress?.Report("[ACK][PASS] Button3On - G6T ACK OK, cho RS485 xac nhan trang thai ca 3 nut.");
+            var afterButton3OnDelay = _wifiConfig?.TestDelays.ButtonTestAfterButton3On ?? 1000;
+            progress?.Report($"[INFO] Delay {afterButton3OnDelay}ms sau khi bat 3 nut truoc khi kiem tra button_idle.");
+            await Task.Delay(afterButton3OnDelay, ct).ConfigureAwait(false);
 
             // ========================================
             // BƯỚC 3: RS485 button_idle - Kiểm tra BỊ KẸT
             // ========================================
-            progress?.Report("[STEP 3/4] Button Test: RS485 button_idle (0x13) - kiem tra nut BI KET (expect FAIL khi co button ON)");
-            var stuckIdleResult = await _rs485Service!.RunButtonIdleTestAsync(
-                Gl302ATestResultStatus.Fail,
-                "Check stuck (buttons ON)",
+            progress?.Report("[STEP 3/5] Button Test: RS485 button_idle (0x13) - cho Status=Fail, en=111 press=111/111.");
+            var pressedResult = await _rs485Service!.VerifyBellButtonInputsAsync(
+                pressed: true,
+                "After Button3On",
                 progress,
                 ct).ConfigureAwait(false);
 
-            if (!stuckIdleResult.IsPassed)
+            if (!pressedResult.IsPassed)
             {
-                var failMessage = $"[ACK][FAIL] Button Test - RS485 button_idle sau khi Button3On khong tra FAIL (nut khong bi ket phat hoac loi). {stuckIdleResult.Message}";
+                var failMessage = $"[ACK][FAIL] Button Test - Khong xac nhan du ca 3 nut dang nhan sau Button3On. {pressedResult.Message}";
                 progress?.Report(failMessage);
-                await CleanupButtonsOnFailureAsync(progress, ct).ConfigureAwait(false);
+                await SendButton3OffAsync(progress, ct).ConfigureAwait(false);
                 return new TestStepResult
                 {
                     StepName = "Button Test",
@@ -1602,31 +1651,30 @@ public class BellDeviceTestService : IBellDeviceTestService
                 };
             }
 
-            progress?.Report("[ACK][PASS] Button Test Step 3 - RS485 button_idle tra FAIL (co nut bi ket), xac nhan Button3On hoat dong");
-            progress?.Report("[INFO] Delay 500ms truoc khi gui Button3Off (tat 3 nut cung luc)."); // [OPT] 1000ms → 500ms
-            await Task.Delay(500, ct).ConfigureAwait(false);
+            progress?.Report("[INFO] Button Test: RS485 da xac nhan ca 3 nut dang nhan o hai mau.");
+            var beforeButton3OffDelay = _wifiConfig?.TestDelays.ButtonTestBeforeButton3Off ?? 500;
+            progress?.Report($"[INFO] Delay {beforeButton3OffDelay}ms truoc khi gui Button3Off (tat 3 nut cung luc).");
+            await Task.Delay(beforeButton3OffDelay, ct).ConfigureAwait(false);
 
             // ========================================
             // BƯỚC 4: G6T Button3Off (0x0C) — tắt 3 button CÙNG LÚC
             // ========================================
-            progress?.Report("[STEP 4/4] Button Test: G6T Button3Off (0x0C) - tat 3 button cung luc");
-            await CleanupButtonsOnFailureAsync(progress, ct).ConfigureAwait(false);
-
-            var passMessage = "[ACK][PASS] Button Test - Tat ca cac buoc PASS: button_idle ban dau OK, Button3On OK, button_idle xac nhan ket OK, Button3Off OK";
-            progress?.Report(passMessage);
-
-            return new TestStepResult
+            progress?.Report("[STEP 4/5] Button Test: G6T Button3Off (0x0C) - tat 3 button cung luc");
+            var offResult = await SendButton3OffAsync(progress, ct).ConfigureAwait(false);
+            if (!offResult.IsPassed)
             {
-                StepName = "Button Test",
-                IsPassed = true,
-                Message = passMessage,
-            };
+                var failMessage = $"[ACK][FAIL] Button Test - Button3Off that bai. {offResult.Message}";
+                progress?.Report(failMessage);
+                return new TestStepResult { StepName = "Button Test", IsPassed = false, Message = failMessage };
+            }
+
+            return await VerifyButtonsReleasedAsync(progress, ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is OperationCanceledException or TimeoutException or InvalidDataException or InvalidOperationException or HardwareException)
         {
             var failMessage = $"[ACK][FAIL] Button Test - Exception: {ex.Message}";
             progress?.Report(failMessage);
-            await CleanupButtonsOnFailureAsync(progress, ct).ConfigureAwait(false);
+            await SendButton3OffAsync(progress, ct).ConfigureAwait(false);
             return new TestStepResult
             {
                 StepName = "Button Test",
@@ -1636,27 +1684,57 @@ public class BellDeviceTestService : IBellDeviceTestService
         }
     }
 
-    /// <summary>
-    /// Tắt 3 button CÙNG LÚC bằng frame Button3Off (0x0C).
-    /// </summary>
-    private async Task CleanupButtonsOnFailureAsync(IProgress<string>? progress, CancellationToken ct)
+    private async Task<TestStepResult> SendButton3OffAsync(IProgress<string>? progress, CancellationToken ct)
     {
         try
         {
             progress?.Report("[CLEANUP] Gui G6T Button3Off (0x0C) - tat 3 button cung luc");
-            // Dùng timeout 3s riêng cho cleanup, không phụ thuộc _ackTimeout (15s)
             using var cleanupCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            cleanupCts.CancelAfter(TimeSpan.FromSeconds(3));
+            cleanupCts.CancelAfter(_testSettings.CleanupAckTimeoutMs);
             var btnOffResponse = await _g6tAdapter.Button3OffAsync(cleanupCts.Token).ConfigureAwait(false);
             progress?.Report($"[TX][G6T] {BitConverter.ToString(btnOffResponse.TxFrame).Replace("-", " ")}");
             progress?.Report($"[RX][G6T] {BitConverter.ToString(btnOffResponse.RxFrame).Replace("-", " ")}");
-            progress?.Report(btnOffResponse.IsSuccess
-                ? "[ACK][PASS] Button3Off OK - 3 nut da tat cung luc"
-                : $"[ACK][FAIL] Button3Off failed: Status=0x{(byte)btnOffResponse.Status:X2}");
+            var message = btnOffResponse.IsSuccess
+                ? "[ACK][PASS] Button3Off - G6T ACK OK"
+                : $"[ACK][FAIL] Button3Off - G6T Status=0x{(byte)btnOffResponse.Status:X2}";
+            progress?.Report(message);
+            return new TestStepResult { StepName = "Button3Off", IsPassed = btnOffResponse.IsSuccess, Message = message };
         }
         catch (Exception ex)
         {
-            progress?.Report($"[CLEANUP][ERROR] Loi khi gui Button3Off: {ex.Message}");
+            var reason = ex is OperationCanceledException && !ct.IsCancellationRequested
+                ? $"Timeout cho G6T ACK sau {_testSettings.CleanupAckTimeoutMs}ms."
+                : ex.Message;
+            var message = $"[ACK][FAIL] Button3Off - {reason}";
+            progress?.Report(message);
+            return new TestStepResult { StepName = "Button3Off", IsPassed = false, Message = message };
+        }
+    }
+
+    private async Task<TestStepResult> VerifyButtonsReleasedAsync(IProgress<string>? progress, CancellationToken ct)
+    {
+        var afterButton3OffDelay = _wifiConfig?.TestDelays.ButtonTestAfterButton3Off ?? 500;
+        progress?.Report($"[STEP 5/5] Button Test: cho {afterButton3OffDelay}ms roi kiem tra button_idle sau Button3Off.");
+        await Task.Delay(afterButton3OffDelay, ct).ConfigureAwait(false);
+
+        try
+        {
+            var idleResult = await _rs485Service!.VerifyBellButtonInputsAsync(
+                pressed: false,
+                "After Button3Off",
+                progress,
+                ct).ConfigureAwait(false);
+            var message = idleResult.IsPassed
+                ? "[ACK][PASS] Button Test - Ca 3 nut dat chuoi 000/000 -> 111/111 -> 000/000."
+                : $"[ACK][FAIL] Button Test - Khong xac nhan duoc cac nut da ve trang thai nghi sau Button3Off. {idleResult.Message}";
+            progress?.Report(message);
+            return new TestStepResult { StepName = "Button Test", IsPassed = idleResult.IsPassed, Message = message };
+        }
+        catch (Exception ex) when (ex is TimeoutException or InvalidDataException or InvalidOperationException or HardwareException)
+        {
+            var message = $"[ACK][FAIL] Button Test - Loi kiem tra button_idle sau Button3Off: {ex.Message}";
+            progress?.Report(message);
+            return new TestStepResult { StepName = "Button Test", IsPassed = false, Message = message };
         }
     }
 
@@ -1690,17 +1768,19 @@ public class BellDeviceTestService : IBellDeviceTestService
             }
 
             progress?.Report($"[INFO] Button Test {buttonIndex} - G6T ButtonBell{buttonIndex} ACK OK, tiep tuc kiem tra button_idle.");
-            progress?.Report($"[INFO] Button Test {buttonIndex}: delay 2s truoc khi gui RS485 button_idle.");
-            await Task.Delay(2000, ct).ConfigureAwait(false);
+            var buttonTestBeforeIdleDelay = _wifiConfig?.TestDelays.ButtonTestBeforeIdle ?? 2000;
+            progress?.Report($"[INFO] Button Test {buttonIndex}: delay {buttonTestBeforeIdleDelay}ms truoc khi gui RS485 button_idle.");
+            await Task.Delay(buttonTestBeforeIdleDelay, ct).ConfigureAwait(false);
 
             var idleResult = await RunBellButtonPressedIdleWithRetryAsync(buttonIndex, progress, ct).ConfigureAwait(false);
             
             // Luon phai CloseWdi OFF va ButtonBell OFF du PASS hay FAIL
             var closeWdiResult = await SendCloseWdiOffAsync($"Button Test {buttonIndex}", progress, ct).ConfigureAwait(false);
             
-            // Delay 1s sau CloseWdi OFF de G6T on dinh truoc khi gui ButtonBell OFF
-            progress?.Report($"[INFO] Button Test {buttonIndex}: delay 1s sau CloseWdi OFF truoc khi gui ButtonBell{buttonIndex} OFF.");
-            await Task.Delay(1000, ct).ConfigureAwait(false);
+            // Delay sau CloseWdi OFF de G6T on dinh truoc khi gui ButtonBell OFF
+            var buttonTestAfterCloseWdiDelay = _wifiConfig?.TestDelays.ButtonTestAfterCloseWdiOff ?? 1000;
+            progress?.Report($"[INFO] Button Test {buttonIndex}: delay {buttonTestAfterCloseWdiDelay}ms sau CloseWdi OFF truoc khi gui ButtonBell{buttonIndex} OFF.");
+            await Task.Delay(buttonTestAfterCloseWdiDelay, ct).ConfigureAwait(false);
             
             var buttonOffResult = await SendButtonBellOffAsync(buttonIndex, sendButtonOffFunc, progress, ct).ConfigureAwait(false);
 
@@ -1727,8 +1807,9 @@ public class BellDeviceTestService : IBellDeviceTestService
                 : $"[ACK][FAIL] Button Test {buttonIndex} - ButtonBell{buttonIndex} OFF khong PASS. Off={buttonOffResult.Message}{FormatG6TFrameLines(g6tResponse)}";
             progress?.Report(message);
 
-            progress?.Report($"[INFO] Button Test {buttonIndex}: delay 3s sau ButtonBell{buttonIndex} OFF truoc khi sang buoc tiep theo.");
-            await Task.Delay(3000, ct).ConfigureAwait(false);
+            var buttonTestAfterButtonOffDelay = _wifiConfig?.TestDelays.ButtonTestAfterButtonOff ?? 3000;
+            progress?.Report($"[INFO] Button Test {buttonIndex}: delay {buttonTestAfterButtonOffDelay}ms sau ButtonBell{buttonIndex} OFF truoc khi sang buoc tiep theo.");
+            await Task.Delay(buttonTestAfterButtonOffDelay, ct).ConfigureAwait(false);
 
             return new TestStepResult
             {
@@ -1820,8 +1901,9 @@ public class BellDeviceTestService : IBellDeviceTestService
             progress?.Report("[INFO] Button Test 3 retry - CloseWdi OFF khong PASS, van retry RS485 button_idle theo flow.");
         }
 
-        progress?.Report("[INFO] Button Test 3 retry: delay 5s sau CloseWdi OFF truoc khi retry RS485 button_idle.");
-        await Task.Delay(5000, ct).ConfigureAwait(false);
+        var button3RetryDelay = _wifiConfig?.TestDelays.ButtonTestButton3RetryDelay ?? 5000;
+        progress?.Report($"[INFO] Button Test 3 retry: delay {button3RetryDelay}ms sau CloseWdi OFF truoc khi retry RS485 button_idle.");
+        await Task.Delay(button3RetryDelay, ct).ConfigureAwait(false);
     }
 
     private async Task<TestStepResult> SendButtonBellOffAsync(
@@ -1867,9 +1949,8 @@ public class BellDeviceTestService : IBellDeviceTestService
         try
         {
             progress?.Report($"[STEP] {stepName}: gui CloseWdi OFF (0x04 00) toi G6T.");
-            // Timeout 3s riêng — tránh treo _ackTimeout 15s
             using var wdiOffCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            wdiOffCts.CancelAfter(TimeSpan.FromSeconds(3));
+            wdiOffCts.CancelAfter(_testSettings.CleanupAckTimeoutMs);
             var response = await _testOrchestrator.SetWdiAsync(false, wdiOffCts.Token).ConfigureAwait(false);
             progress?.Report($"[TX][G6T] {BitConverter.ToString(response.TxFrame).Replace("-", " ")}");
             progress?.Report($"[RX][G6T] {BitConverter.ToString(response.RxFrame).Replace("-", " ")}");
@@ -2020,8 +2101,9 @@ public class BellDeviceTestService : IBellDeviceTestService
             progress?.Report("[INFO] Button Test Final Idle retry - CloseWdi OFF khong PASS, van retry RS485 button_idle theo flow.");
         }
 
-        progress?.Report("[INFO] Button Test Final Idle retry: delay 1s sau CloseWdi OFF truoc khi retry.");
-        await Task.Delay(1000, ct).ConfigureAwait(false);
+        var buttonFinalIdleRetryDelay = _wifiConfig?.TestDelays.ButtonTestFinalIdleRetry ?? 1000;
+        progress?.Report($"[INFO] Button Test Final Idle retry: delay {buttonFinalIdleRetryDelay}ms sau CloseWdi OFF truoc khi retry.");
+        await Task.Delay(buttonFinalIdleRetryDelay, ct).ConfigureAwait(false);
     }
 
     private static TestStepResult BuildBellButtonSummary(IReadOnlyList<TestStepResult> subResults)

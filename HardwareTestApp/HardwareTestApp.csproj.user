@@ -1,7 +1,7 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <Project ToolsVersion="Current" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <PropertyGroup>
-    <_LastSelectedProfileId>D:\New folder\FCT-G6T-Open\V3\FCT-G6T-open-V3\HardwareTestApp\Properties\PublishProfiles\FolderProfile6.pubxml</_LastSelectedProfileId>
+    <_LastSelectedProfileId>D:\EMIC\Jig\FCT_Roof\FCT-G6T-open-V3\HardwareTestApp\Properties\PublishProfiles\FolderProfile.pubxml</_LastSelectedProfileId>
   </PropertyGroup>
   <ItemGroup>
     <Compile Update="src\Presentation\Controls\BellCameraPreviewControl.cs">

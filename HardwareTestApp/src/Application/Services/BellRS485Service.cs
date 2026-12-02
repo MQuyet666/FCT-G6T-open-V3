@@ -6,6 +6,7 @@ using System;
 using System.IO.Ports;
 using System.Linq;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -16,7 +17,11 @@ namespace FCT.G6T.Application.Services;
 /// </summary>
 public class BellRS485Service : IDisposable
 {
+    private static readonly Regex ButtonIdleDetailPattern = new(
+        @"\A\s*en=(?<enabled>[01]{3})\s+press=(?<first>[01]{3})/(?<second>[01]{3})\s*\z",
+        RegexOptions.CultureInvariant);
     private readonly ILogger<BellRS485Service> _logger;
+    private readonly Rs485Settings _settings;
     private SerialPort? _serialPort;
     private readonly object _lock = new();
     private string? _gatewaySerial;
@@ -32,9 +37,10 @@ public class BellRS485Service : IDisposable
         0xAB, 0xF7, 0x15, 0x99, 0x09, 0xCF, 0x4F, 0x3C
     };
 
-    public BellRS485Service(ILogger<BellRS485Service> logger)
+    public BellRS485Service(ILogger<BellRS485Service> logger, BellWifiConfig? config = null)
     {
         _logger = logger;
+        _settings = config?.Rs485Settings ?? new Rs485Settings();
     }
 
     public bool IsConnected => _serialPort?.IsOpen ?? false;
@@ -60,15 +66,16 @@ public class BellRS485Service : IDisposable
                 {
                     PortName = comPort,
                     BaudRate = baudRate,
-                    DataBits = 8,
-                    Parity = Parity.None,
-                    StopBits = StopBits.One,
-                    ReadTimeout = 10000, // Tăng lên 10s cho relay_on/relay_off (Gateway phản hồi rất chậm)
-                    WriteTimeout = 1000
+                    DataBits = _settings.DataBits,
+                    Parity = Enum.Parse<Parity>(_settings.Parity, ignoreCase: true),
+                    StopBits = (StopBits)_settings.StopBits,
+                    ReadTimeout = _settings.ReadTimeoutMs,
+                    WriteTimeout = _settings.WriteTimeoutMs
                 };
 
                 _serialPort.Open();
-                _logger.LogInformation("[RS485] Đã kết nối {Port} @ {BaudRate} baud, 8N1", comPort, baudRate);
+                _logger.LogInformation("[RS485] Đã kết nối {Port} @ {BaudRate} baud, DataBits={DataBits}, Parity={Parity}, StopBits={StopBits}",
+                    comPort, baudRate, _serialPort.DataBits, _serialPort.Parity, _serialPort.StopBits);
                 return Task.CompletedTask;
             }
             catch (Exception ex)
@@ -123,7 +130,7 @@ public class BellRS485Service : IDisposable
         }
 
         // Chờ ACK: 1F 2F 3F FF 02 [serial_12_bytes] [CRC]
-        await Task.Delay(100, ct);
+        await Task.Delay(_settings.HandshakeResponseDelayMs, ct);
         
         var rxFrame = ReadFrame(7, progress);
         progress?.Report($"[RX][RS485] {BitConverter.ToString(rxFrame).Replace("-", " ")}");
@@ -190,7 +197,7 @@ public class BellRS485Service : IDisposable
         }
 
         // Chờ RETURN
-        await Task.Delay(200, ct);
+        await Task.Delay(_settings.CommandResponseDelayMs, ct);
         
         var rxFrame = ReadFrame(7, progress);
         progress?.Report($"[RX][RS485] {BitConverter.ToString(rxFrame).Replace("-", " ")}");
@@ -256,7 +263,7 @@ public class BellRS485Service : IDisposable
             _serialPort.Write(txFrame, 0, txFrame.Length);
         }
 
-        await Task.Delay(200, ct).ConfigureAwait(false);
+        await Task.Delay(_settings.CommandResponseDelayMs, ct).ConfigureAwait(false);
 
         var rxFrame = ReadFrame(7, progress);
         progress?.Report($"[RX][RS485] {BitConverter.ToString(rxFrame).Replace("-", " ")}");
@@ -336,7 +343,8 @@ public class BellRS485Service : IDisposable
         Gl302ATestResultStatus expectedStatus,
         string context,
         IProgress<string>? progress = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        bool requireReport = false)
     {
         return await RunSingleProductionTestAsync(
             Gl302AProductionTestId.ButtonIdle,
@@ -344,7 +352,24 @@ public class BellRS485Service : IDisposable
             "button_idle",
             progress,
             ct,
-            expectedStatus).ConfigureAwait(false);
+            expectedStatus,
+            requireReport: requireReport).ConfigureAwait(false);
+    }
+
+    public Task<TestStepResult> VerifyBellButtonInputsAsync(
+        bool pressed, string context, IProgress<string>? progress, CancellationToken ct)
+    {
+        var expectedStatus = pressed ? Gl302ATestResultStatus.Fail : Gl302ATestResultStatus.Pass;
+        var expectedSample = pressed ? "111" : "000";
+        return RunSingleProductionTestAsync(
+            Gl302AProductionTestId.ButtonIdle,
+            $"Button Idle Test {context}",
+            "button_idle",
+            progress,
+            ct,
+            expectedStatus,
+            requireReport: true,
+            validateReport: report => ValidateBellButtonSamples(report.Detail, expectedSample));
     }
 
     /// <summary>
@@ -463,7 +488,9 @@ public class BellRS485Service : IDisposable
         IProgress<string>? progress,
         CancellationToken ct,
         Gl302ATestResultStatus expectedStatus = Gl302ATestResultStatus.Pass,
-        int readTimeoutMs = 0)
+        int readTimeoutMs = 0,
+        bool requireReport = false,
+        Func<Gl302ATestReport, string?>? validateReport = null)
     {
         EnsureConnected();
         EnsureHandshaked();
@@ -483,7 +510,7 @@ public class BellRS485Service : IDisposable
             _serialPort.Write(txFrame, 0, txFrame.Length);
         }
 
-        await Task.Delay(200, ct).ConfigureAwait(false);
+        await Task.Delay(_settings.CommandResponseDelayMs, ct).ConfigureAwait(false);
 
         // Dùng readTimeoutMs nếu được truyền vào (ví dụ relay_on cần 20s), ngược lại dùng ReadTimeout mặc định
         var rxFrame = readTimeoutMs > 0
@@ -520,25 +547,43 @@ public class BellRS485Service : IDisposable
 
         var encryptedPayload = rxFrame.Skip(5).Take(rxFrame.Length - 7).ToArray();
         var payload = encryptedPayload.Length > 0 ? DecryptAes(encryptedPayload) : Array.Empty<byte>();
-        var report = TryParseSingleTestReport(payload);
+        return EvaluateSingleProductionTestReport(testId, stepName, expectedStatus, payload, requireReport, progress, validateReport);
+    }
 
+    private static TestStepResult EvaluateSingleProductionTestReport(
+        Gl302AProductionTestId testId,
+        string stepName,
+        Gl302ATestResultStatus expectedStatus,
+        byte[] payload,
+        bool requireReport,
+        IProgress<string>? progress,
+        Func<Gl302ATestReport, string?>? validateReport = null)
+    {
+        var report = TryParseSingleTestReport(payload, requireCompletePayload: validateReport is not null);
         if (report is null)
         {
-            var message = $"[ACK][PASS] {stepName} - Gateway ACK OK, khong co report payload.";
+            var message = requireReport
+                ? $"[ACK][FAIL] {stepName} - Gateway ACK OK nhung thieu report hop le cho TestId=0x{(byte)testId:X2}."
+                : $"[ACK][PASS] {stepName} - Gateway ACK OK, khong co report payload.";
             progress?.Report(message);
             return new TestStepResult
             {
                 StepName = $"{stepName} Command",
-                IsPassed = true,
+                IsPassed = !requireReport,
                 Message = message,
             };
         }
 
-        var passed = report.Status == expectedStatus;
+        var matchesTestId = !requireReport || report.TestId == (byte)testId;
+        var detailError = matchesTestId ? validateReport?.Invoke(report) : null;
+        var passed = matchesTestId && report.Status == expectedStatus && detailError is null;
+        var testIdMismatch = matchesTestId ? string.Empty : $", Expected TestId=0x{(byte)testId:X2}";
         var reportMessage =
             $"[ACK][{(passed ? "PASS" : "FAIL")}] {stepName} - " +
             $"TestId=0x{report.TestId:X2}, Status={report.Status}, Duration={report.DurationMs}ms, " +
-            $"Expected={expectedStatus}, Name='{report.Name}', Detail='{report.Detail}'";
+            $"Expected={expectedStatus}{testIdMismatch}, Name='{report.Name}', Detail='{report.Detail}'";
+        if (detailError is not null)
+            reportMessage += $", {detailError}";
         progress?.Report(reportMessage);
 
         return new TestStepResult
@@ -547,6 +592,23 @@ public class BellRS485Service : IDisposable
             IsPassed = passed,
             Message = reportMessage,
         };
+    }
+
+    private static string? ValidateBellButtonSamples(string detail, string expectedSample)
+    {
+        var match = ButtonIdleDetailPattern.Match(detail);
+        if (!match.Success)
+            return $"Detail khong hop le. Mong doi en=111 press={expectedSample}/{expectedSample}.";
+
+        var enabled = match.Groups["enabled"].Value;
+        if (enabled != "111")
+            return $"Chua bat kiem tra du 3 nut. Mong doi en=111, nhan en={enabled}.";
+
+        var first = match.Groups["first"].Value;
+        var second = match.Groups["second"].Value;
+        return first == expectedSample && second == expectedSample
+            ? null
+            : $"Mong doi press={expectedSample}/{expectedSample}, nhan press={first}/{second}.";
     }
 
     /// <summary>
@@ -573,7 +635,7 @@ public class BellRS485Service : IDisposable
         }
 
         // Chờ RETURN với payload
-        await Task.Delay(200, ct);
+        await Task.Delay(_settings.CommandResponseDelayMs, ct);
         
         var rxFrame = ReadFrame(7, progress);
         progress?.Report($"[RX][RS485] {BitConverter.ToString(rxFrame).Replace("-", " ")}");
@@ -658,7 +720,7 @@ public class BellRS485Service : IDisposable
             _serialPort.Write(txFrame, 0, txFrame.Length);
         }
 
-        await Task.Delay(200, ct).ConfigureAwait(false);
+        await Task.Delay(_settings.CommandResponseDelayMs, ct).ConfigureAwait(false);
 
         var rxFrame = ReadFrame(7, progress);
         progress?.Report($"[RX][RS485] {BitConverter.ToString(rxFrame).Replace("-", " ")}");
@@ -828,7 +890,7 @@ public class BellRS485Service : IDisposable
             }
 
             // Chờ RETURN (cert lớn, gateway cần thời gian xử lý)
-            await Task.Delay(300, ct);
+            await Task.Delay(_settings.CertificateChunkResponseDelayMs, ct);
 
             var rxFrame = ReadFrame(7, progress);
             progress?.Report($"[RX][RS485] Chunk {chunkIndex + 1}/{totalChunks}: {BitConverter.ToString(rxFrame).Replace("-", " ")}");
@@ -884,7 +946,7 @@ public class BellRS485Service : IDisposable
         }
 
         // Chờ RETURN
-        await Task.Delay(200, ct);
+        await Task.Delay(_settings.CommandResponseDelayMs, ct);
         
         var rxFrame = ReadFrame(7, progress);
         progress?.Report($"[RX][RS485] {BitConverter.ToString(rxFrame).Replace("-", " ")}");
@@ -922,7 +984,7 @@ public class BellRS485Service : IDisposable
             var deadline = DateTime.UtcNow.AddMilliseconds(Math.Max(100, timeoutMs));
 
             DateTime? lastReadAt = null;
-            var idleTimeout = TimeSpan.FromMilliseconds(40);
+            var idleTimeout = TimeSpan.FromMilliseconds(_settings.FrameIdleTimeoutMs);
             while (DateTime.UtcNow < deadline)
             {
                 while (port.BytesToRead > 0)
@@ -938,7 +1000,7 @@ public class BellRS485Service : IDisposable
                     return ExtractLatestResponseFrame(buffer);
                 }
 
-                Thread.Sleep(5);
+                Thread.Sleep(_settings.FramePollIntervalMs);
             }
             
             if (buffer.Count == 0)
@@ -978,7 +1040,7 @@ public class BellRS485Service : IDisposable
         }
     }
 
-    private static Gl302ATestReport? TryParseSingleTestReport(byte[] payload)
+    private static Gl302ATestReport? TryParseSingleTestReport(byte[] payload, bool requireCompletePayload)
     {
         if (payload.Length < 8 || payload[0] != 0xA1)
         {
@@ -986,6 +1048,17 @@ public class BellRS485Service : IDisposable
         }
 
         var offset = 8;
+        if (requireCompletePayload)
+        {
+            if (offset >= payload.Length)
+                return null;
+
+            var detailLengthOffset = offset + 1 + payload[offset];
+            if (detailLengthOffset >= payload.Length ||
+                detailLengthOffset + 1 + payload[detailLengthOffset] > payload.Length)
+                return null;
+        }
+
         var name = ReadLengthPrefixedString(payload, ref offset);
         var detail = ReadLengthPrefixedString(payload, ref offset);
 

@@ -1,7 +1,6 @@
-﻿{
+{
   "wifiProfiles": [
     {
-      "id": "default",
       "name": "Factory WiFi Default",
       "ssid": "XuongDT_3pha",
       "password": "1234567890",
@@ -14,42 +13,83 @@
     "dataBits": 8,
     "parity": "None",
     "stopBits": 1,
-    "handshakeTimeout": 3000,
-    "ackTimeout": 3000,
-    "commandTimeout": 5000
+    "readTimeoutMs": 10000,
+    "writeTimeoutMs": 1000,
+    "handshakeResponseDelayMs": 100,
+    "commandResponseDelayMs": 200,
+    "certificateChunkResponseDelayMs": 300,
+    "frameIdleTimeoutMs": 40,
+    "framePollIntervalMs": 5
   },
   "wifiTestSettings": {
-    "minRssi": -75,
-    "waitForConnectionTimeout": 30000,
-    "verifyConnectionRetry": 2,
-    "verifyConnectionDelay": 3000,
-    "initialWaitBeforeVerify": 3000
+    "verifyConnectionRetry": 5,
+    "verifyConnectionDelay": 2000,
+    "initialWaitBeforeVerify": 2000,
+    "wifiLinkMaxAttempts": 4
+  },
+  "testSettings": {
+    "g6tCommandAckTimeoutMs": 5000,
+    "ledDetectTimeoutMs": 3000,
+    "ledDetectPollDelayMs": 100,
+    "ntcMinTemperatureC": 15,
+    "ntcMaxTemperatureC": 45,
+    "relayInputTimeoutMs": 3000,
+    "relayInput3ActiveTimeoutMs": 2000,
+    "wdiSensorMaxAttempts": 7,
+    "wdiSensorTimeoutMs": 2000,
+    "cleanupAckTimeoutMs": 3000
+  },
+  "ledColorThresholds": {
+    "roi2Blue": {
+      "minHue": 185,
+      "maxHue": 245,
+      "minSaturation": 0.40,
+      "minValue": 0.55
+    },
+    "roi3Green": {
+      "minHue": 95,
+      "maxHue": 160,
+      "minSaturation": 0.40,
+      "minValue": 0.55
+    }
+  },
+  "testDelays": {
+    "afterPowerOn": 500,
+    "afterWifiConfig": 500,
+    "afterServerConfig": 500,
+    "cleanupCommandInterval": 500,
+    "beforeLedTest": 150,
+    "afterLedTest": 300,
+    "afterNtcTest": 300,
+    "afterWifiLinkTest": 300,
+    "afterButtonTest": 500,
+    "afterRelayTest": 300,
+    "afterWdiTest": 300,
+    "buttonTestAfterButton3On": 1000,
+    "buttonTestBeforeButton3On": 500,
+    "buttonTestBeforeButton3Off": 500,
+    "buttonTestAfterButton3Off": 500,
+    "relayTestPreCleanup": 200,
+    "relayTestBetweenInputReads": 200,
+    "relayTestAfterRelayOn": 1500,
+    "relayTestAfterRelayOff": 200,
+    "wdiTestBeforeCleanup": 2000,
+    "wifiLinkTestRetryDelay": 1000
   },
   "serverConfig": {
     "defaultUri": "mqtts://mqtt01.gsafe.vn:8883",
     "username": "geic",
     "password": "2026geicgsafevn!@#",
-    "description": "MQTTS broker with DigiCert Root CA",
     "caCertPath": "certs/digicert-global-root-g2.crt",
     "clientCertPath": "",
     "clientKeyPath": ""
   },
-  "deviceConfig": {
-    "autoSetDeviceId": true,
-    "deviceIdPrefix": "BELL",
-    "autoSetMacAddress": false
-  },
   "testSequence": {
     "enableWifiConfig": true,
     "enableServerConfig": true,
-    "verifyAfterConfig": true,
-    "clearDataAfterTest": false
+    "verifyAfterConfig": true
   },
   "logging": {
-    "logRs485Frames": true,
-    "logWifiConfig": true,
-    "logDetailedErrors": true,
-    "saveLogToFile": true,
-    "logFilePath": "logs/bell-wifi-config.log"
+    "logWifiConfig": true
   }
 }

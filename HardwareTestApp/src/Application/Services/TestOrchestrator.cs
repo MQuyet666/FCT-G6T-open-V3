@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using FCT.G6T.Domain.Interfaces;
 using FCT.G6T.Domain.Models;
 using Microsoft.Extensions.Logging;
@@ -54,50 +55,55 @@ public class TestOrchestrator
         }, ct);
     }
 
-    public async Task<G6TResponse> ReadSensorSignalAsync(CancellationToken ct = default, IProgress<string>? progress = null)
+    public Task<G6TResponse> ReadSensorSignalAsync(CancellationToken ct = default, IProgress<string>? progress = null)
+        => ReadSensorSignalAsync(TimeSpan.FromSeconds(5), ct);
+
+    public async Task<G6TResponse> ReadSensorSignalAsync(TimeSpan timeout, CancellationToken ct)
     {
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(timeout, TimeSpan.Zero);
         _logger.LogInformation("Send ReadSensorSignal (0x0A) command to G6T for WDI Test.");
-        
-        // ReadSensorSignal (chuông đèn): response trả về với CommandId=0x0A, Status=0x06 là PASS
-        // Khác firmware button/smoke (trả về CommandId=0x02)
-        // Dùng SendCommandNoAckAsync + poll ReadRawFrameAsync vì SendCommandAsync check CommandId match
-        
+
         var command = new G6TCommand
         {
             CommandId = G6TCommandId.ReadSensorSignal,
             Data = new byte[] { 0x00 },
         };
 
-        // Gửi lệnh không đợi ACK
-        await _g6t.SendCommandNoAckAsync(command, ct).ConfigureAwait(false);
-        
-        // Đợi response — poll 500ms/lần trong tổng timeout do caller truyền vào qua ct
-        var startTime = DateTime.UtcNow;
-        var timeout = TimeSpan.FromSeconds(5); // fallback nếu caller không set ct timeout
-        
-        while (DateTime.UtcNow - startTime < timeout)
+        var pollInterval = TimeSpan.FromMilliseconds(500);
+        using var attemptCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var attemptToken = attemptCts.Token;
+        var clock = Stopwatch.StartNew();
+        attemptCts.CancelAfter(timeout);
+        try
         {
-            ct.ThrowIfCancellationRequested();
-            
-            var response = await _g6t.ReadRawFrameAsync(TimeSpan.FromMilliseconds(500), ct).ConfigureAwait(false);
-            
-            if (response == null)
-                continue; // poll 500ms không có dữ liệu, thử lại
+            attemptToken.ThrowIfCancellationRequested();
+            await _g6t.SendCommandNoAckAsync(command, attemptToken).ConfigureAwait(false);
 
-            _logger.LogInformation("ReadSensorSignal: received CommandId=0x{Cmd:X2}, Status=0x{Status:X2}",
-                (byte)response.CommandId, (byte)response.Status);
-
-            // Chuông đèn reply CommandId=0x0A (ReadSensorSignal) — khác button/smoke reply 0x02
-            if (response.CommandId == G6TCommandId.ReadSensorSignal) // 0x0A
+            for (var remaining = timeout - clock.Elapsed; remaining > TimeSpan.Zero; remaining = timeout - clock.Elapsed)
             {
-                return response;
-            }
+                attemptToken.ThrowIfCancellationRequested();
+                var pollTimeout = remaining < pollInterval ? remaining : pollInterval;
+                var response = await _g6t.ReadRawFrameAsync(pollTimeout, attemptToken).ConfigureAwait(false);
+                attemptToken.ThrowIfCancellationRequested();
+                if (response is null)
+                    continue;
+
+                _logger.LogInformation("ReadSensorSignal: received CommandId=0x{Cmd:X2}, Status=0x{Status:X2}",
+                    (byte)response.CommandId, (byte)response.Status);
             
-            // Frame khác (ví dụ echo hoặc frame tồn đọng) → bỏ qua, đợi tiếp
-            _logger.LogDebug("ReadSensorSignal: bỏ qua frame CommandId=0x{Cmd:X2}", (byte)response.CommandId);
+                if (response.CommandId == G6TCommandId.ReadSensorSignal)
+                    return response;
+
+                _logger.LogDebug("ReadSensorSignal: bỏ qua frame CommandId=0x{Cmd:X2}", (byte)response.CommandId);
+            }
         }
-        
-        throw new TimeoutException("ReadSensorSignal timeout - khong nhan duoc response CommandId=0x0A trong 5s.");
+        catch (OperationCanceledException) when (attemptCts.IsCancellationRequested && !ct.IsCancellationRequested)
+        {
+            // Chuyển hết thời gian của lượt đọc thành TimeoutException.
+        }
+
+        ct.ThrowIfCancellationRequested();
+        throw new TimeoutException($"ReadSensorSignal timeout - khong nhan duoc response CommandId=0x0A trong {timeout.TotalMilliseconds:0}ms.");
     }
 
     public Task<G6TResponse> SetCalibPinAsync(bool set, CancellationToken ct = default)
