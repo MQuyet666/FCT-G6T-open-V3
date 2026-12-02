@@ -5,6 +5,7 @@ using FCT.G6T.Domain.Models;
 using Microsoft.Extensions.Logging;
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -933,26 +934,44 @@ public class BellDeviceTestService : IBellDeviceTestService
 
             // 5f. LED Test: chay led_self_test qua RS485 va camera detect ROI.
             progress?.Report("[STEP 2.3] LED Test - RS485 led_self_test (0x10) + Camera ROI");
-            TestStepResult ledCommandResult;
+            TestStepResult? ledCommandResult = null;
             TestStepResult ledRoiResult;
+            Task<TestStepResult>? ledCommandTask = null;
+
+            async Task<long> StartLedSequenceAsync(CancellationToken token)
+            {
+                var beforeLedTestDelay = _wifiConfig?.TestDelays.BeforeLedTest ?? 150;
+                await Task.Delay(beforeLedTestDelay, token).ConfigureAwait(false);
+                var sent = new TaskCompletionSource<long>(TaskCreationOptions.RunContinuationsAsynchronously);
+                ledCommandTask = Task.Run(() => _rs485Service.RunLedSelfTestAsync(
+                    progress, token, () => sent.TrySetResult(Stopwatch.GetTimestamp())), token);
+                var completed = await Task.WhenAny(sent.Task, ledCommandTask).WaitAsync(token).ConfigureAwait(false);
+                if (completed == ledCommandTask && !sent.Task.IsCompleted)
+                {
+                    var result = await ledCommandTask.ConfigureAwait(false);
+                    throw new InvalidOperationException(result.Message);
+                }
+
+                return await sent.Task.ConfigureAwait(false);
+            }
 
             try
             {
-                var ledRoiTask = _ledDetectionService.DetectBellLedColorsAsync(
-                    roi1,
-                    buttonRois,
-                    _ledDetectTimeout,
-                    _ledDetectPollDelay,
-                    progress,
-                    ct);
-
-                var beforeLedTestDelay = _wifiConfig?.TestDelays.BeforeLedTest ?? 150;
-                await Task.Delay(beforeLedTestDelay, ct).ConfigureAwait(false);
-                ledCommandResult = await _rs485Service.RunLedSelfTestAsync(progress, ct).ConfigureAwait(false);
-                ledRoiResult = await ledRoiTask.ConfigureAwait(false);
+                try
+                {
+                    ledRoiResult = await _ledDetectionService.DetectBellLedColorsAsync(
+                        roi1, buttonRois, _ledDetectTimeout, _ledDetectPollDelay, progress, ct, StartLedSequenceAsync)
+                        .ConfigureAwait(false);
+                }
+                finally
+                {
+                    if (ledCommandTask is not null)
+                        ledCommandResult = await ledCommandTask.ConfigureAwait(false);
+                }
             }
             catch (Exception ex) when (ex is OperationCanceledException or TimeoutException or InvalidDataException or InvalidOperationException or HardwareException)
             {
+                _logger.LogError(ex, "Bell LED Test failed while processing the camera or RS485 response.");
                 var message = $"[ACK][FAIL] LED Test - {ex.Message}";
                 progress?.Report(message);
                 results.Add(new TestStepResult
@@ -965,12 +984,13 @@ public class BellDeviceTestService : IBellDeviceTestService
                 return results;
             }
 
-            var ledPassed = ledCommandResult.IsPassed && ledRoiResult.IsPassed;
+            var ledPassed = ledCommandResult?.IsPassed == true && ledRoiResult.IsPassed;
+            var rs485Status = ledCommandResult is null ? "SKIPPED" : ledCommandResult.IsPassed ? "PASS" : "FAIL";
             var ledMessage =
                 $"[ACK][{(ledPassed ? "PASS" : "FAIL")}] LED Test - " +
-                $"RS485={(ledCommandResult.IsPassed ? "PASS" : "FAIL")}, " +
+                $"RS485={rs485Status}, " +
                 $"Camera ROI={(ledRoiResult.IsPassed ? "PASS" : "FAIL")}\n" +
-                $"  RS485: {ledCommandResult.Message}\n" +
+                $"  RS485: {ledCommandResult?.Message ?? "Khong gui lenh vi camera chua san sang."}\n" +
                 $"  Camera: {ledRoiResult.Message}";
             progress?.Report(ledMessage);
             results.Add(new TestStepResult

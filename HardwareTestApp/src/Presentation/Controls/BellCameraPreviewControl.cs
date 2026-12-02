@@ -301,7 +301,7 @@ public partial class BellCameraPreviewControl : UserControl
 
     private void OnCamera1FrameReady(object? sender, BitmapFrameReadyEventArgs e)
     {
-        _camera1FrameBuffer.Enqueue(e.Frame);
+        _camera1FrameBuffer.Enqueue((Bitmap)e.Frame.Clone());
         while (_camera1FrameBuffer.Count > 3 && _camera1FrameBuffer.TryDequeue(out var overflowFrame))
         {
             overflowFrame.Dispose();
@@ -319,7 +319,7 @@ public partial class BellCameraPreviewControl : UserControl
 
     private void OnCamera2FrameReady(object? sender, BitmapFrameReadyEventArgs e)
     {
-        _camera2FrameBuffer.Enqueue(e.Frame);
+        _camera2FrameBuffer.Enqueue((Bitmap)e.Frame.Clone());
         while (_camera2FrameBuffer.Count > 3 && _camera2FrameBuffer.TryDequeue(out var overflowFrame))
         {
             overflowFrame.Dispose();

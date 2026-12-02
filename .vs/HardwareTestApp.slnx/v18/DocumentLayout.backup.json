@@ -7,6 +7,10 @@
       "RelativeMoniker": "D:0:0:{D0CEDBA4-F425-5CD6-FC5B-48F33534355E}|HardwareTestApp\\HardwareTestApp.csproj|solutionrelative:hardwaretestapp\\config\\bell-wifi-config.json||{90A6B3A7-C1A3-4009-A288-E2FF89E96FA0}"
     },
     {
+      "AbsoluteMoniker": "D:0:0:{D0CEDBA4-F425-5CD6-FC5B-48F33534355E}|HardwareTestApp\\HardwareTestApp.csproj|d:\\emic\\jig\\fct_roof\\fct-g6t-open-v3\\hardwaretestapp\\hardwaretestapp.csproj||{FA3CD31E-987B-443A-9B81-186104E8DAC1}|",
+      "RelativeMoniker": "D:0:0:{D0CEDBA4-F425-5CD6-FC5B-48F33534355E}|HardwareTestApp\\HardwareTestApp.csproj|solutionrelative:hardwaretestapp\\hardwaretestapp.csproj||{FA3CD31E-987B-443A-9B81-186104E8DAC1}|"
+    },
+    {
       "AbsoluteMoniker": "D:0:0:{D0CEDBA4-F425-5CD6-FC5B-48F33534355E}|HardwareTestApp\\HardwareTestApp.csproj|d:\\emic\\jig\\fct_roof\\fct-g6t-open-v3\\hardwaretestapp\\program.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}",
       "RelativeMoniker": "D:0:0:{D0CEDBA4-F425-5CD6-FC5B-48F33534355E}|HardwareTestApp\\HardwareTestApp.csproj|solutionrelative:hardwaretestapp\\program.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}"
     },
@@ -77,10 +81,6 @@
     {
       "AbsoluteMoniker": "D:0:0:{D0CEDBA4-F425-5CD6-FC5B-48F33534355E}|HardwareTestApp\\HardwareTestApp.csproj|d:\\emic\\jig\\fct_roof\\fct-g6t-open-v3\\hardwaretestapp\\src\\hal\\serialportwrapper.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}",
       "RelativeMoniker": "D:0:0:{D0CEDBA4-F425-5CD6-FC5B-48F33534355E}|HardwareTestApp\\HardwareTestApp.csproj|solutionrelative:hardwaretestapp\\src\\hal\\serialportwrapper.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}"
-    },
-    {
-      "AbsoluteMoniker": "D:0:0:{D0CEDBA4-F425-5CD6-FC5B-48F33534355E}|HardwareTestApp\\HardwareTestApp.csproj|d:\\emic\\jig\\fct_roof\\fct-g6t-open-v3\\hardwaretestapp\\hardwaretestapp.csproj||{FA3CD31E-987B-443A-9B81-186104E8DAC1}|",
-      "RelativeMoniker": "D:0:0:{D0CEDBA4-F425-5CD6-FC5B-48F33534355E}|HardwareTestApp\\HardwareTestApp.csproj|solutionrelative:hardwaretestapp\\hardwaretestapp.csproj||{FA3CD31E-987B-443A-9B81-186104E8DAC1}|"
     },
     {
       "AbsoluteMoniker": "D:0:0:{D0CEDBA4-F425-5CD6-FC5B-48F33534355E}|HardwareTestApp\\HardwareTestApp.csproj|d:\\emic\\jig\\fct_roof\\fct-g6t-open-v3\\hardwaretestapp\\src\\hal\\iserialportwrapper.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}",
@@ -256,27 +256,14 @@
               "RelativeDocumentMoniker": "HardwareTestApp\\config\\bell-wifi-config.json",
               "ToolTip": "D:\\EMIC\\Jig\\FCT_Roof\\FCT-G6T-open-V3\\HardwareTestApp\\config\\bell-wifi-config.json",
               "RelativeToolTip": "HardwareTestApp\\config\\bell-wifi-config.json",
-              "ViewState": "AgIAAAAAAAAAAAAAAAAAABgAAAAaAAAAAAAAAA==",
+              "ViewState": "AgIAAFUAAAAAAAAAAAAowCwAAAATAAAAAAAAAA==",
               "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.001642|",
               "WhenOpened": "2026-12-01T02:03:51.827Z",
               "EditorCaption": ""
             },
             {
               "$type": "Document",
-              "DocumentIndex": 2,
-              "Title": "Address_log.json",
-              "DocumentMoniker": "D:\\EMIC\\Jig\\FCT_Roof\\FCT-G6T-open-V3\\HardwareTestApp\\Address_log.json",
-              "RelativeDocumentMoniker": "HardwareTestApp\\Address_log.json",
-              "ToolTip": "D:\\EMIC\\Jig\\FCT_Roof\\FCT-G6T-open-V3\\HardwareTestApp\\Address_log.json",
-              "RelativeToolTip": "HardwareTestApp\\Address_log.json",
-              "ViewState": "AgIAAAAAAAAAAAAAAAAAABoAAAAaAAAAAAAAAA==",
-              "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.001642|",
-              "WhenOpened": "2026-05-14T06:48:43.239Z",
-              "EditorCaption": ""
-            },
-            {
-              "$type": "Document",
-              "DocumentIndex": 7,
+              "DocumentIndex": 8,
               "Title": "serial-port.md",
               "DocumentMoniker": "D:\\EMIC\\Jig\\FCT_Roof\\FCT-G6T-open-V3\\HardwareTestApp\\src\\HAL\\skills\\serial-port.md",
               "RelativeDocumentMoniker": "HardwareTestApp\\src\\HAL\\skills\\serial-port.md",
@@ -288,7 +275,7 @@
             },
             {
               "$type": "Document",
-              "DocumentIndex": 8,
+              "DocumentIndex": 9,
               "Title": "skills.md",
               "DocumentMoniker": "D:\\EMIC\\Jig\\FCT_Roof\\FCT-G6T-open-V3\\HardwareTestApp\\src\\HAL\\skills.md",
               "RelativeDocumentMoniker": "HardwareTestApp\\src\\HAL\\skills.md",
@@ -300,7 +287,7 @@
             },
             {
               "$type": "Document",
-              "DocumentIndex": 5,
+              "DocumentIndex": 6,
               "Title": "error-catalogue.md",
               "DocumentMoniker": "D:\\EMIC\\Jig\\FCT_Roof\\FCT-G6T-open-V3\\HardwareTestApp\\src\\HAL\\references\\error-catalogue.md",
               "RelativeDocumentMoniker": "HardwareTestApp\\src\\HAL\\references\\error-catalogue.md",
@@ -312,7 +299,7 @@
             },
             {
               "$type": "Document",
-              "DocumentIndex": 4,
+              "DocumentIndex": 5,
               "Title": "serial-wrapper.md",
               "DocumentMoniker": "D:\\EMIC\\Jig\\FCT_Roof\\FCT-G6T-open-V3\\HardwareTestApp\\src\\HAL\\references\\serial-wrapper.md",
               "RelativeDocumentMoniker": "HardwareTestApp\\src\\HAL\\references\\serial-wrapper.md",
@@ -324,7 +311,7 @@
             },
             {
               "$type": "Document",
-              "DocumentIndex": 6,
+              "DocumentIndex": 7,
               "Title": "capture-loop.md",
               "DocumentMoniker": "D:\\EMIC\\Jig\\FCT_Roof\\FCT-G6T-open-V3\\HardwareTestApp\\src\\HAL\\references\\capture-loop.md",
               "RelativeDocumentMoniker": "HardwareTestApp\\src\\HAL\\references\\capture-loop.md",
@@ -336,7 +323,32 @@
             },
             {
               "$type": "Document",
+              "DocumentIndex": 1,
+              "Title": "HardwareTestApp.csproj",
+              "DocumentMoniker": "D:\\EMIC\\Jig\\FCT_Roof\\FCT-G6T-open-V3\\HardwareTestApp\\HardwareTestApp.csproj",
+              "RelativeDocumentMoniker": "HardwareTestApp\\HardwareTestApp.csproj",
+              "ToolTip": "D:\\EMIC\\Jig\\FCT_Roof\\FCT-G6T-open-V3\\HardwareTestApp\\HardwareTestApp.csproj",
+              "RelativeToolTip": "HardwareTestApp\\HardwareTestApp.csproj",
+              "ViewState": "AgIAAAAAAAAAAAAAAAAhwD0AAAAAAAAAAAAAAA==",
+              "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000758|",
+              "WhenOpened": "2026-04-18T02:20:49.083Z",
+              "EditorCaption": ""
+            },
+            {
+              "$type": "Document",
               "DocumentIndex": 3,
+              "Title": "Address_log.json",
+              "DocumentMoniker": "D:\\EMIC\\Jig\\FCT_Roof\\FCT-G6T-open-V3\\HardwareTestApp\\Address_log.json",
+              "RelativeDocumentMoniker": "HardwareTestApp\\Address_log.json",
+              "ToolTip": "D:\\EMIC\\Jig\\FCT_Roof\\FCT-G6T-open-V3\\HardwareTestApp\\Address_log.json",
+              "RelativeToolTip": "HardwareTestApp\\Address_log.json",
+              "ViewState": "AgIAAAAAAAAAAAAAAAAAABoAAAAaAAAAAAAAAA==",
+              "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.001642|",
+              "WhenOpened": "2026-05-14T06:48:43.239Z"
+            },
+            {
+              "$type": "Document",
+              "DocumentIndex": 4,
               "Title": "DetectorAdapter.cs",
               "DocumentMoniker": "D:\\EMIC\\Jig\\FCT_Roof\\FCT-G6T-open-V3\\HardwareTestApp\\src\\Infrastructure\\Serial\\DetectorAdapter.cs",
               "RelativeDocumentMoniker": "HardwareTestApp\\src\\Infrastructure\\Serial\\DetectorAdapter.cs",
@@ -348,7 +360,7 @@
             },
             {
               "$type": "Document",
-              "DocumentIndex": 9,
+              "DocumentIndex": 10,
               "Title": "Rule.md [Preview]",
               "DocumentMoniker": "D:\\EMIC\\Jig\\FCT_Roof\\FCT-G6T-open-V3\\HardwareTestApp\\Rule.md",
               "RelativeDocumentMoniker": "HardwareTestApp\\Rule.md",
@@ -360,7 +372,7 @@
             },
             {
               "$type": "Document",
-              "DocumentIndex": 1,
+              "DocumentIndex": 2,
               "Title": "Program.cs",
               "DocumentMoniker": "D:\\EMIC\\Jig\\FCT_Roof\\FCT-G6T-open-V3\\HardwareTestApp\\Program.cs",
               "RelativeDocumentMoniker": "HardwareTestApp\\Program.cs",
@@ -368,12 +380,11 @@
               "RelativeToolTip": "HardwareTestApp\\Program.cs",
               "ViewState": "AgIAANsAAAAAAAAAAAA5wMIAAAA3AAAAAAAAAA==",
               "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000738|",
-              "WhenOpened": "2026-04-18T02:26:12.339Z",
-              "EditorCaption": ""
+              "WhenOpened": "2026-04-18T02:26:12.339Z"
             },
             {
               "$type": "Document",
-              "DocumentIndex": 11,
+              "DocumentIndex": 12,
               "Title": "README.md [Preview]",
               "DocumentMoniker": "D:\\EMIC\\Jig\\FCT_Roof\\FCT-G6T-open-V3\\HardwareTestApp\\README.md",
               "RelativeDocumentMoniker": "HardwareTestApp\\README.md",
@@ -385,7 +396,7 @@
             },
             {
               "$type": "Document",
-              "DocumentIndex": 10,
+              "DocumentIndex": 11,
               "Title": "Rule.md",
               "DocumentMoniker": "D:\\EMIC\\Jig\\FCT_Roof\\FCT-G6T-open-V3\\HardwareTestApp\\Rule.md",
               "RelativeDocumentMoniker": "HardwareTestApp\\Rule.md",
@@ -397,7 +408,7 @@
             },
             {
               "$type": "Document",
-              "DocumentIndex": 17,
+              "DocumentIndex": 18,
               "Title": "Mainform.Designer.cs",
               "DocumentMoniker": "D:\\EMIC\\Jig\\FCT_Roof\\FCT-G6T-open-V3\\HardwareTestApp\\src\\Presentation\\Forms\\Mainform.Designer.cs",
               "RelativeDocumentMoniker": "HardwareTestApp\\src\\Presentation\\Forms\\Mainform.Designer.cs",
@@ -409,7 +420,7 @@
             },
             {
               "$type": "Document",
-              "DocumentIndex": 14,
+              "DocumentIndex": 15,
               "Title": "G6TAdapter.cs",
               "DocumentMoniker": "D:\\EMIC\\Jig\\FCT_Roof\\FCT-G6T-open-V3\\HardwareTestApp\\src\\Infrastructure\\Serial\\G6TAdapter.cs",
               "RelativeDocumentMoniker": "HardwareTestApp\\src\\Infrastructure\\Serial\\G6TAdapter.cs",
@@ -421,7 +432,7 @@
             },
             {
               "$type": "Document",
-              "DocumentIndex": 13,
+              "DocumentIndex": 14,
               "Title": "G6TCommandId.cs",
               "DocumentMoniker": "D:\\EMIC\\Jig\\FCT_Roof\\FCT-G6T-open-V3\\HardwareTestApp\\src\\Domain\\Models\\G6TCommandId.cs",
               "RelativeDocumentMoniker": "HardwareTestApp\\src\\Domain\\Models\\G6TCommandId.cs",
@@ -433,7 +444,7 @@
             },
             {
               "$type": "Document",
-              "DocumentIndex": 12,
+              "DocumentIndex": 13,
               "Title": "README.md",
               "DocumentMoniker": "D:\\EMIC\\Jig\\FCT_Roof\\FCT-G6T-open-V3\\HardwareTestApp\\README.md",
               "RelativeDocumentMoniker": "HardwareTestApp\\README.md",
@@ -445,7 +456,7 @@
             },
             {
               "$type": "Document",
-              "DocumentIndex": 15,
+              "DocumentIndex": 16,
               "Title": "Mainform.cs [Design]",
               "DocumentMoniker": "D:\\EMIC\\Jig\\FCT_Roof\\FCT-G6T-open-V3\\HardwareTestApp\\src\\Presentation\\Forms\\Mainform.cs",
               "RelativeDocumentMoniker": "HardwareTestApp\\src\\Presentation\\Forms\\Mainform.cs",
@@ -456,7 +467,7 @@
             },
             {
               "$type": "Document",
-              "DocumentIndex": 16,
+              "DocumentIndex": 17,
               "Title": "Mainform.cs",
               "DocumentMoniker": "D:\\EMIC\\Jig\\FCT_Roof\\FCT-G6T-open-V3\\HardwareTestApp\\src\\Presentation\\Forms\\Mainform.cs",
               "RelativeDocumentMoniker": "HardwareTestApp\\src\\Presentation\\Forms\\Mainform.cs",
@@ -469,18 +480,6 @@
             {
               "$type": "Document",
               "DocumentIndex": 19,
-              "Title": "HardwareTestApp.csproj",
-              "DocumentMoniker": "D:\\EMIC\\Jig\\FCT_Roof\\FCT-G6T-open-V3\\HardwareTestApp\\HardwareTestApp.csproj",
-              "RelativeDocumentMoniker": "HardwareTestApp\\HardwareTestApp.csproj",
-              "ToolTip": "D:\\EMIC\\Jig\\FCT_Roof\\FCT-G6T-open-V3\\HardwareTestApp\\HardwareTestApp.csproj",
-              "RelativeToolTip": "HardwareTestApp\\HardwareTestApp.csproj",
-              "ViewState": "AgIAAAAAAAAAAAAAAAAhwD0AAAAAAAAAAAAAAA==",
-              "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000758|",
-              "WhenOpened": "2026-04-18T02:20:49.083Z"
-            },
-            {
-              "$type": "Document",
-              "DocumentIndex": 18,
               "Title": "SerialPortWrapper.cs",
               "DocumentMoniker": "D:\\EMIC\\Jig\\FCT_Roof\\FCT-G6T-open-V3\\HardwareTestApp\\src\\HAL\\SerialPortWrapper.cs",
               "RelativeDocumentMoniker": "HardwareTestApp\\src\\HAL\\SerialPortWrapper.cs",

@@ -1,6 +1,5 @@
 using System.Collections.Concurrent;
-using System.Drawing.Imaging;
-using System.IO;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using FCT.G6T.Domain.Interfaces;
 using FCT.G6T.Domain.Models;
@@ -15,7 +14,7 @@ public class OpenCvCameraAdapter : ICameraService, IDisposable
 
     private VideoCapture? _capture;
     private CancellationTokenSource? _cts;
-    private readonly ConcurrentQueue<Bitmap> _frameBuffer = new();
+    private readonly ConcurrentQueue<FrameReadyEventArgs> _frameBuffer = new();
     private readonly int _frameDelayMs;
     private readonly int _frameBufferSize;
 
@@ -97,9 +96,14 @@ public class OpenCvCameraAdapter : ICameraService, IDisposable
                 break;
             }
 
-            // Convert Mat ? Bitmap r?i raise event
-            var bitmap = ConvertMatToBitmap(mat);
-            EnqueueFrame(bitmap);
+            var captureTimestamp = Stopwatch.GetTimestamp();
+            var receivedAt = DateTime.Now;
+            EnqueueFrame(new FrameReadyEventArgs
+            {
+                Frame = ToCameraFrame(mat, receivedAt),
+                Timestamp = receivedAt,
+                CaptureTimestamp = captureTimestamp,
+            });
 
             // Gi?i h?n ~30fps
             try
@@ -113,32 +117,19 @@ public class OpenCvCameraAdapter : ICameraService, IDisposable
         }
     }
 
-    private void EnqueueFrame(Bitmap frame)
+    private void EnqueueFrame(FrameReadyEventArgs frame)
     {
         _lastFrameTime = DateTime.Now; // Cập nhật thời gian frame mới nhất
 
         _frameBuffer.Enqueue(frame);
-        while (_frameBuffer.Count > _frameBufferSize && _frameBuffer.TryDequeue(out var overflow))
-        {
-            overflow.Dispose();
-        }
+        while (_frameBuffer.Count > _frameBufferSize && _frameBuffer.TryDequeue(out _)) { }
 
-        Bitmap? latest = null;
+        FrameReadyEventArgs? latest = null;
         while (_frameBuffer.TryDequeue(out var current))
-        {
-            latest?.Dispose();
             latest = current;
-        }
 
         if (latest is not null)
-        {
-            FrameReady?.Invoke(this, new FrameReadyEventArgs
-            {
-                Frame = ToCameraFrame(latest, DateTime.Now),
-                Timestamp = DateTime.Now
-            });
-            latest.Dispose();
-        }
+            FrameReady?.Invoke(this, latest);
     }
 
     public void StopPreview()
@@ -152,10 +143,7 @@ public class OpenCvCameraAdapter : ICameraService, IDisposable
         cts?.Dispose();
         _capture?.Dispose();
         _capture = null;
-        while (_frameBuffer.TryDequeue(out var frame))
-        {
-            frame.Dispose();
-        }
+        _frameBuffer.Clear();
         IsRunning = false;
     }
 
@@ -182,42 +170,42 @@ public class OpenCvCameraAdapter : ICameraService, IDisposable
             throw new InvalidOperationException("Camera tra ve frame rong - kiem tra ket noi camera.");
         }
 
-        using var bitmap = ConvertMatToBitmap(mat);
-        return ToCameraFrame(bitmap, DateTime.Now);
+        return ToCameraFrame(mat, DateTime.Now);
     }
 
-    private static Bitmap ConvertMatToBitmap(Mat mat)
+    private static CameraFrame ToCameraFrame(Mat mat, DateTime timestamp)
     {
-        Cv2.ImEncode(".bmp", mat, out var imageBytes);
-        using var ms = new MemoryStream(imageBytes);
-        using var temp = new Bitmap(ms);
-        return new Bitmap(temp);
-    }
-
-    private static CameraFrame ToCameraFrame(Bitmap bitmap, DateTime timestamp)
-    {
-        var stride = bitmap.Width * 3;
-        var data = new byte[stride * bitmap.Height];
-        var bitmapData = bitmap.LockBits(new Rectangle(0, 0, bitmap.Width, bitmap.Height), ImageLockMode.ReadOnly, PixelFormat.Format24bppRgb);
-
-        try
+        if (mat.Type() != MatType.CV_8UC3)
         {
-            for (var row = 0; row < bitmap.Height; row++)
+            var conversion = mat.Channels() switch
             {
-                var source = IntPtr.Add(bitmapData.Scan0, row * bitmapData.Stride);
-                Marshal.Copy(source, data, row * stride, stride);
-            }
+                1 => ColorConversionCodes.GRAY2BGR,
+                4 => ColorConversionCodes.BGRA2BGR,
+                _ => throw new InvalidOperationException($"Dinh dang anh USB camera khong duoc ho tro: {mat.Type()}."),
+            };
+            using var converted = new Mat();
+            Cv2.CvtColor(mat, converted, conversion);
+            mat = converted;
+            if (mat.Type() != MatType.CV_8UC3)
+                throw new InvalidOperationException($"USB camera khong tra ve du lieu BGR 8 bit: {mat.Type()}.");
+            return CopyBgr24(mat, timestamp);
         }
-        finally
-        {
-            bitmap.UnlockBits(bitmapData);
-        }
+
+        return CopyBgr24(mat, timestamp);
+    }
+
+    private static CameraFrame CopyBgr24(Mat mat, DateTime timestamp)
+    {
+        var stride = checked(mat.Width * 3);
+        var data = new byte[checked(stride * mat.Height)];
+        for (var row = 0; row < mat.Height; row++)
+            Marshal.Copy(mat.Ptr(row), data, row * stride, stride);
 
         return new CameraFrame
         {
             Bgr24Data = data,
-            Width = bitmap.Width,
-            Height = bitmap.Height,
+            Width = mat.Width,
+            Height = mat.Height,
             Stride = stride,
             Timestamp = timestamp,
         };

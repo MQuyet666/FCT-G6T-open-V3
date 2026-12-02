@@ -211,7 +211,7 @@ public partial class CameraPreviewControl : UserControl
     // ?? Event n�y fire t? background thread ? b?t bu?c Invoke
     private void OnFrameReady(object? sender, BitmapFrameReadyEventArgs e)
     {
-        _frameBuffer.Enqueue(e.Frame);
+        _frameBuffer.Enqueue((Bitmap)e.Frame.Clone());
         while (_frameBuffer.Count > 3 && _frameBuffer.TryDequeue(out var overflowFrame))
         {
             overflowFrame.Dispose();

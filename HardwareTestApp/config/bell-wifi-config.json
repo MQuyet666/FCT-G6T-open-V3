@@ -2,7 +2,7 @@
   "wifiProfiles": [
     {
       "name": "Factory WiFi Default",
-      "ssid": "XuongDT_3pha",
+      "ssid": "GS06_02",
       "password": "1234567890",
       "description": "Default production WiFi",
       "isDefault": true
@@ -28,9 +28,13 @@
     "wifiLinkMaxAttempts": 4
   },
   "testSettings": {
+    "_comment": {
+      "ledDetectTimeoutMs": "Thời gian tối đa (ms) để cả hai camera xác nhận LED, tính từ lúc gửi led_self_test.",
+      "ledDetectPollDelayMs": "Khoảng cách tối thiểu (ms) giữa các lần xét ba pha đầu của Camera 1. Đặt 0 để xét từng khung hình mới."
+    },
     "g6tCommandAckTimeoutMs": 5000,
     "ledDetectTimeoutMs": 3000,
-    "ledDetectPollDelayMs": 100,
+    "ledDetectPollDelayMs": 40,
     "ntcMinTemperatureC": 15,
     "ntcMaxTemperatureC": 45,
     "relayInputTimeoutMs": 3000,
@@ -40,17 +44,46 @@
     "cleanupAckTimeoutMs": 3000
   },
   "ledColorThresholds": {
+    "_comment": {
+      "minHue": "Góc bắt đầu của dải màu, tính bằng độ (0–360).",
+      "maxHue": "Góc kết thúc của dải màu, tính bằng độ (0–360). Nếu minHue lớn hơn maxHue, dải màu đi qua mốc 360°/0°.",
+      "minSaturation": "Độ bão hòa tối thiểu (0–1). Giá trị thấp hơn chấp nhận màu nhạt hơn.",
+      "minValue": "Độ sáng tối thiểu (0–1), tính theo kênh RGB sáng nhất. Giá trị thấp hơn chấp nhận điểm ảnh tối hơn."
+    },
+    "roi1Red": {
+      "_comment": "Camera 2, ROI1 đỏ. Kiểm tra độc lập trong cùng lượt LED. Hue 350–18 nghĩa là 350°–360° hoặc 0°–18°.",
+      "minHue": 350,
+      "maxHue": 18,
+      "minSaturation": 0.40,
+      "minValue": 0.60
+    },
     "roi2Blue": {
+      "_comment": "Camera 1, pha 1/4. ROI2 xanh dương.",
       "minHue": 185,
       "maxHue": 245,
       "minSaturation": 0.40,
-      "minValue": 0.55
+      "minValue": 0.50
+    },
+    "roi2Red": {
+      "_comment": "Camera 1, pha 2/4. ROI2 đỏ sau xanh dương. Ngưỡng đỏ này chỉnh riêng với ROI1.",
+      "minHue": 350,
+      "maxHue": 18,
+      "minSaturation": 0.40,
+      "minValue": 0.60
     },
     "roi3Green": {
+      "_comment": "Camera 1, pha 3/4. ROI3 xanh lá sau ROI2 đỏ.",
       "minHue": 95,
       "maxHue": 160,
       "minSaturation": 0.40,
-      "minValue": 0.55
+      "minValue": 0.50
+    },
+    "roi3Orange": {
+      "_comment": "Camera 1, pha 4/4. ROI3 cam sau ROI3 xanh lá.",
+      "minHue": 20,
+      "maxHue": 38,
+      "minSaturation": 0.40,
+      "minValue": 0.60
     }
   },
   "testDelays": {

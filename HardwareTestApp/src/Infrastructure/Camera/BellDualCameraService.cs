@@ -35,6 +35,18 @@ public sealed class BellDualCameraService : IBellDualCameraService, IDisposable
     public event EventHandler<BitmapFrameReadyEventArgs>? Camera1FrameReady;
     public event EventHandler<BitmapFrameReadyEventArgs>? Camera2FrameReady;
 
+    public event EventHandler<FrameReadyEventArgs> Camera1RawFrameReady
+    {
+        add => _camera1.RawFrameReady += value;
+        remove => _camera1.RawFrameReady -= value;
+    }
+
+    public event EventHandler<FrameReadyEventArgs> Camera2RawFrameReady
+    {
+        add => _camera2.RawFrameReady += value;
+        remove => _camera2.RawFrameReady -= value;
+    }
+
     public bool IsCamera1Running => _camera1.IsRunning;
     public bool IsCamera2Running => _camera2.IsRunning;
 

@@ -83,10 +83,19 @@ public class BellTestSettings
 public sealed class BellLedColorThresholds
 {
     [JsonObjectCreationHandling(JsonObjectCreationHandling.Populate)]
+    public BellLedColorThreshold Roi1Red { get; } = new() { MinHue = 350, MaxHue = 18 };
+
+    [JsonObjectCreationHandling(JsonObjectCreationHandling.Populate)]
     public BellLedColorThreshold Roi2Blue { get; } = new() { MinHue = 185, MaxHue = 230 };
 
     [JsonObjectCreationHandling(JsonObjectCreationHandling.Populate)]
+    public BellLedColorThreshold Roi2Red { get; } = new() { MinHue = 350, MaxHue = 18 };
+
+    [JsonObjectCreationHandling(JsonObjectCreationHandling.Populate)]
     public BellLedColorThreshold Roi3Green { get; } = new() { MinHue = 95, MaxHue = 160 };
+
+    [JsonObjectCreationHandling(JsonObjectCreationHandling.Populate)]
+    public BellLedColorThreshold Roi3Orange { get; } = new() { MinHue = 20, MaxHue = 38 };
 }
 
 public sealed class BellLedColorThreshold

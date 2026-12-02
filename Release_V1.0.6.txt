@@ -1,0 +1,40 @@
+# RELEASE NOTES
+
+**Software:** G7B Test System
+**Version:** v1.0.6
+**Release Date:** 02/12/2026
+**Release Type:** Feature Update / Bug Fix
+**Released By:** [Hoàng Minh Quyết]
+
+## 1. New Features
+
+- Bổ sung ngưỡng riêng cho ROI1 đỏ (`roi1Red`), ROI2 đỏ (`roi2Red`) và ROI3 cam (`roi3Orange`) trong `config\bell-wifi-config.json`. Mỗi vùng có thể chỉnh dải Hue, độ bão hòa tối thiểu và độ sáng tối thiểu.
+- Các ngưỡng mới dùng giá trị mặc định hiện tại. ROI1 đỏ và ROI2 đỏ dùng Hue 350°–360° hoặc 0°–18°. ROI3 cam dùng Hue 20°–38°. Cả ba có `minSaturation = 0.40` và `minValue = 0.60`.
+
+## 2. Improvements
+
+- Bài LED phân tích trực tiếp dữ liệu điểm ảnh từ Camera 1 và Camera 2. Mỗi khung hình có mốc thời gian để đối chiếu với lúc gửi lệnh `led_self_test`.
+- Log trên màn hình hiển thị đủ năm ngưỡng đang dùng, bước đạt hoặc bước còn thiếu trên từng camera, số điểm ảnh khớp và thời điểm ghi nhận.
+- Bổ sung chú thích tiếng Việt trong JSON cho các ngưỡng màu và thời gian đo LED.
+
+## 3. Bug Fixes
+
+- Tách luồng phân tích LED khỏi bitmap dùng cho preview để xử lý lỗi `Bitmap region is already locked` từng làm bài LED dừng.
+- Khắc phục trường hợp ROI1 đỏ xuất hiện trước hoặc cùng lúc với ROI3 cam khiến bài LED thất bại dù Camera 2 đã ghi nhận đỏ đủ ngưỡng.
+
+## 4. Modified Features
+
+- **Camera 1** vẫn yêu cầu đủ bốn pha theo thứ tự ROI2 xanh dương → ROI2 đỏ → ROI3 xanh lá → ROI3 cam.
+- **Camera 2** kiểm tra ROI1 đỏ độc lập trong cùng lượt. Chỉ cần ghi nhận đỏ đủ ngưỡng so với ảnh nền một lần sau khi gửi lệnh. Nếu đỏ sáng rồi tắt sớm, kết quả đã ghi nhận vẫn được giữ đến cuối lượt.
+- **LED Test chỉ PASS khi RS485 Self Test, Camera 1 và Camera 2 đều đạt.**
+
+## 5. Known Issues
+
+- Trong các lượt kiểm tra trên jig, Camera 1 vẫn có thể bỏ lỡ pha hoặc ghi nhận ROI3 cam dưới ngưỡng. Cần đối chiếu ảnh và thời điểm của các khung Camera 1 để xác định nguyên nhân cho từng lượt FAIL.
+- Camera 2 có thể đếm ít điểm đỏ khi tâm LED ROI1 bị cháy trắng trên ảnh. Có thể chỉnh phơi sáng riêng của Camera 2 nếu driver USB hỗ trợ.
+
+## 6. Notes
+
+- File cấu hình nguồn đặt `ledDetectTimeoutMs = 3000` và `ledDetectPollDelayMs = 40`. Nếu jig đã dùng `ledDetectPollDelayMs = 0` để xét từng khung hình mới, giữ lại giá trị đó khi cập nhật cấu hình.
+- Triển khai bản build hoặc publish chứa các thay đổi trên trước khi dùng các khóa ngưỡng mới. Sau khi chỉnh JSON cạnh file EXE, khởi động lại app để nạp cấu hình.
+- Build Release có 0 lỗi. Đã kiểm tra bằng khung hình thử nghiệm các ca ROI1 đỏ sáng sớm, thiếu màu, sai thứ tự Camera 1 và chỉnh riêng từng ngưỡng. Cần xác nhận với mẫu thật trên jig trước khi đưa lên chuyền.

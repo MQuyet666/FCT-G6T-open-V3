@@ -1,0 +1,47 @@
+RELEASE NOTES
+
+**Software:** G7B Test System
+**Version:** v1.0.4
+**Release Date:** 02/12/2026
+**Release Type:** Feature Update / Bug Fix
+**Released By:** [Hoàng Minh Quyết]
+
+1. New Features
+
+- Bổ sung kiểm tra tuần tự 5 bước LED chuông đèn theo thứ tự thực tế trên jig. App ghi nhận từng bước sau khi xác nhận màu tương ứng trong ảnh camera.
+
+## 2. Improvements
+
+- Chụp ảnh nền của cả hai camera trước khi gửi `led_self_test (0x10)` qua RS485. Cửa sổ dò LED bắt đầu sau khi gửi lệnh.
+- Log ghi số bước, tên ROI, màu cần tìm, số điểm ảnh khớp và thời điểm ghi nhận. Nếu hết thời gian, log chỉ rõ bước còn thiếu, ví dụ `Bước 4/5: chưa thấy ROI3 Orange mới xuất hiện so với ảnh nền`.
+
+## 3. Bug Fixes
+
+- **Đỏ ROI2 và cam ROI3:** Loại trường hợp vệt màu có sẵn trong ảnh nền được tính là LED mới sáng.
+- **Đỏ ROI1:** Yêu cầu đủ điểm ảnh đỏ sáng lên so với ảnh nền. Vệt phản sáng trắng đơn lẻ không còn được tính là đỏ.
+- **Thứ tự màu:** Mỗi lượt ảnh chỉ xác nhận một bước. Nếu màu kế tiếp đã sáng ở lượt trước, app chờ màu đó tắt rồi xuất hiện lại mới tính đạt.
+
+## 4. Modified Features
+
+### LED Test
+
+| Bước | Vùng kiểm tra | Màu cần ghi nhận |
+| --- | --- | --- |
+| 1 | ROI2, Camera 1 | Xanh dương |
+| 2 | ROI2, Camera 1 | Đỏ |
+| 3 | ROI3, Camera 1 | Xanh lá |
+| 4 | ROI3, Camera 1 | Cam |
+| 5 | ROI1, Camera 2 | Đỏ |
+
+LED Test chỉ PASS khi đủ 5 bước theo thứ tự và `led_self_test` qua RS485 trả PASS. Camera dùng ảnh nền để xác nhận điểm ảnh mới chuyển sang màu cần tìm hoặc sáng lên theo tiêu chí của từng vùng.
+
+## 5. Known Issues
+
+- Cả 5 bước dùng chung cửa sổ dò LED. Nếu các màu đầu xuất hiện muộn, ROI1 có ít thời gian lấy ảnh.
+- Màu LED xuất hiện quá ngắn giữa hai lượt lấy ảnh có thể bị bỏ lỡ. Khoảng nghỉ giữa các lượt dò chỉnh được trong `ledDetectPollDelayMs`.
+
+## 6. Notes
+
+- Cấu hình nguồn `HardwareTestApp/config/bell-wifi-config.json` đặt cửa sổ dò **3.000 ms** và khoảng nghỉ giữa các lượt dò **100 ms**. Ngưỡng xanh dương ROI2 và xanh lá ROI3 chỉnh được trong `ledColorThresholds`.
+- Sau khi cập nhật, build hoặc publish lại để EXE dùng thuật toán mới. Nếu chỉnh JSON cạnh EXE, mở lại app để nạp cấu hình.
+- Build kiểm tra có **0 lỗi, 9 cảnh báo**. Kiểm tra bằng chuỗi ảnh xác nhận mẫu đúng thứ tự PASS, còn các ca mất đỏ, mất cam, sai thứ tự và phản sáng trắng đều FAIL. Cần xác nhận lại bằng mẫu thật trên jig trước khi đưa lên chuyền.

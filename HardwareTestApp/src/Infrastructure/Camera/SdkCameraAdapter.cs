@@ -1,5 +1,5 @@
 using System.Collections.Concurrent;
-using System.Drawing.Imaging;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using DVPCameraType;
 using FCT.G6T.Domain.Interfaces;
@@ -15,13 +15,13 @@ public class SdkCameraAdapter : ICameraService, IDisposable
     public event EventHandler<FrameReadyEventArgs>? FrameReady;
 
     private readonly object _sync = new();
-    private readonly ConcurrentQueue<Bitmap> _frameBuffer = new();
+    private readonly ConcurrentQueue<FrameReadyEventArgs> _frameBuffer = new();
     private DVPCamera.dvpStreamCallback? _streamCallback;
     private CancellationTokenSource? _startPreviewCts;
     private Task? _startPreviewTask;
 
     private uint _handle;
-    private Bitmap? _latestFrame;
+    private FrameReadyEventArgs? _latestFrame;
     private CameraConfig? _currentConfig;
     private DateTime _lastFrameTime;
 
@@ -114,14 +114,10 @@ public class SdkCameraAdapter : ICameraService, IDisposable
 
         lock (_sync)
         {
-            _latestFrame?.Dispose();
             _latestFrame = null;
         }
 
-        while (_frameBuffer.TryDequeue(out var frame))
-        {
-            frame.Dispose();
-        }
+        _frameBuffer.Clear();
 
         _streamCallback = null;
         IsRunning = false;
@@ -136,7 +132,7 @@ public class SdkCameraAdapter : ICameraService, IDisposable
                 throw new InvalidOperationException("Chưa có frame từ camera SDK.");
             }
 
-            return Task.FromResult(ToCameraFrame(_latestFrame, DateTime.Now));
+            return Task.FromResult(_latestFrame.Frame);
         }
     }
 
@@ -152,28 +148,41 @@ public class SdkCameraAdapter : ICameraService, IDisposable
             return 0;
         }
 
-        var bitmap = ConvertBgr24ToBitmap(sourceBuffer, sourceFrame.iWidth, sourceFrame.iHeight);
+        var captureTimestamp = Stopwatch.GetTimestamp();
+        var receivedAt = DateTime.Now;
+        var stride = checked(sourceFrame.iWidth * 3);
+        var data = new byte[checked(stride * sourceFrame.iHeight)];
+        Marshal.Copy(sourceBuffer, data, 0, data.Length);
 
-        EnqueueFrame(bitmap);
+        EnqueueFrame(new FrameReadyEventArgs
+        {
+            Frame = new CameraFrame
+            {
+                Bgr24Data = data,
+                Width = sourceFrame.iWidth,
+                Height = sourceFrame.iHeight,
+                Stride = stride,
+                Timestamp = receivedAt,
+            },
+            Timestamp = receivedAt,
+            CaptureTimestamp = captureTimestamp,
+        });
 
         return 1;
     }
 
-    private void EnqueueFrame(Bitmap frame)
+    private void EnqueueFrame(FrameReadyEventArgs frame)
     {
         _lastFrameTime = DateTime.Now; // Cập nhật thời gian frame mới nhất
 
         _frameBuffer.Enqueue(frame);
-        while (_frameBuffer.Count > _frameBufferSize && _frameBuffer.TryDequeue(out var overflow))
-        {
-            overflow.Dispose();
-        }
+        while (_frameBuffer.Count > _frameBufferSize && _frameBuffer.TryDequeue(out _)) { }
 
-        Bitmap? latest = null;
+        FrameReadyEventArgs? latest = null;
         while (_frameBuffer.TryDequeue(out var current))
         {
-            latest?.Dispose();
-            latest = current;
+            if (latest is null || current.CaptureTimestamp > latest.CaptureTimestamp)
+                latest = current;
         }
 
         if (latest is null)
@@ -183,70 +192,12 @@ public class SdkCameraAdapter : ICameraService, IDisposable
 
         lock (_sync)
         {
-            _latestFrame?.Dispose();
-            _latestFrame = new Bitmap(latest);
+            if (_latestFrame is not null && latest.CaptureTimestamp <= _latestFrame.CaptureTimestamp)
+                return;
+            _latestFrame = latest;
         }
 
-        FrameReady?.Invoke(this, new FrameReadyEventArgs
-        {
-            Frame = ToCameraFrame(latest, DateTime.Now),
-            Timestamp = DateTime.Now,
-        });
-        latest.Dispose();
-    }
-
-    private static Bitmap ConvertBgr24ToBitmap(IntPtr sourceBuffer, int width, int height)
-    {
-        var srcStride = width * 3;
-        var bitmap = new Bitmap(width, height, PixelFormat.Format24bppRgb);
-        var bitmapData = bitmap.LockBits(new Rectangle(0, 0, width, height), ImageLockMode.WriteOnly, PixelFormat.Format24bppRgb);
-
-        try
-        {
-            for (var row = 0; row < height; row++)
-            {
-                var srcPtr = IntPtr.Add(sourceBuffer, row * srcStride);
-                var dstPtr = IntPtr.Add(bitmapData.Scan0, row * bitmapData.Stride);
-                var rowData = new byte[srcStride];
-                Marshal.Copy(srcPtr, rowData, 0, srcStride);
-                Marshal.Copy(rowData, 0, dstPtr, srcStride);
-            }
-        }
-        finally
-        {
-            bitmap.UnlockBits(bitmapData);
-        }
-
-        return bitmap;
-    }
-
-    private static CameraFrame ToCameraFrame(Bitmap bitmap, DateTime timestamp)
-    {
-        var stride = bitmap.Width * 3;
-        var data = new byte[stride * bitmap.Height];
-        var bitmapData = bitmap.LockBits(new Rectangle(0, 0, bitmap.Width, bitmap.Height), ImageLockMode.ReadOnly, PixelFormat.Format24bppRgb);
-
-        try
-        {
-            for (var row = 0; row < bitmap.Height; row++)
-            {
-                var source = IntPtr.Add(bitmapData.Scan0, row * bitmapData.Stride);
-                Marshal.Copy(source, data, row * stride, stride);
-            }
-        }
-        finally
-        {
-            bitmap.UnlockBits(bitmapData);
-        }
-
-        return new CameraFrame
-        {
-            Bgr24Data = data,
-            Width = bitmap.Width,
-            Height = bitmap.Height,
-            Stride = stride,
-            Timestamp = timestamp,
-        };
+        FrameReady?.Invoke(this, latest);
     }
 
     private static void EnsureOk(dvpStatus status, string message)

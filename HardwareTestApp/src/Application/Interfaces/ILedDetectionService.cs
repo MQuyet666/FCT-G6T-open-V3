@@ -34,7 +34,8 @@ public interface ILedDetectionService
         TimeSpan timeout,
         TimeSpan pollDelay,
         IProgress<string>? progress,
-        CancellationToken ct = default);
+        CancellationToken ct = default,
+        Func<CancellationToken, Task<long>>? startSequence = null);
 
     Task<TestStepResult> DetectBellWdiRoi2Roi3Async(
         RoiRegion roi,

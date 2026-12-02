@@ -300,14 +300,16 @@ public class BellRS485Service : IDisposable
     /// <summary>
     /// Chay production test led_self_test (0x10) tren Gateway.
     /// </summary>
-    public async Task<TestStepResult> RunLedSelfTestAsync(IProgress<string>? progress = null, CancellationToken ct = default)
+    public async Task<TestStepResult> RunLedSelfTestAsync(
+        IProgress<string>? progress = null, CancellationToken ct = default, Action? onSent = null)
     {
         return await RunSingleProductionTestAsync(
             Gl302AProductionTestId.LedSelfTest,
             "LED Self Test",
             "led_self_test",
             progress,
-            ct).ConfigureAwait(false);
+            ct,
+            onSent: onSent).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -490,7 +492,8 @@ public class BellRS485Service : IDisposable
         Gl302ATestResultStatus expectedStatus = Gl302ATestResultStatus.Pass,
         int readTimeoutMs = 0,
         bool requireReport = false,
-        Func<Gl302ATestReport, string?>? validateReport = null)
+        Func<Gl302ATestReport, string?>? validateReport = null,
+        Action? onSent = null)
     {
         EnsureConnected();
         EnsureHandshaked();
@@ -510,6 +513,7 @@ public class BellRS485Service : IDisposable
             _serialPort.Write(txFrame, 0, txFrame.Length);
         }
 
+        onSent?.Invoke();
         await Task.Delay(_settings.CommandResponseDelayMs, ct).ConfigureAwait(false);
 
         // Dùng readTimeoutMs nếu được truyền vào (ví dụ relay_on cần 20s), ngược lại dùng ReadTimeout mặc định

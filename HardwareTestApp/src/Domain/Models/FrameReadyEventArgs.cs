@@ -4,5 +4,6 @@ public class FrameReadyEventArgs : EventArgs
 {
     public required CameraFrame Frame { get; init; }
     public DateTime Timestamp { get; init; }
+    public long CaptureTimestamp { get; init; }
 }
 

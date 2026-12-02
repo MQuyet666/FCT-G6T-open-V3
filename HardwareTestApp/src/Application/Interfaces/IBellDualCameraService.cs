@@ -19,6 +19,9 @@ public interface IBellDualCameraService
     /// </summary>
     event EventHandler<BitmapFrameReadyEventArgs> Camera2FrameReady;
 
+    event EventHandler<FrameReadyEventArgs> Camera1RawFrameReady;
+    event EventHandler<FrameReadyEventArgs> Camera2RawFrameReady;
+
     /// <summary>
     /// Kiểm tra camera 1 có đang chạy không.
     /// </summary>
