@@ -13,7 +13,7 @@ public partial class BellCameraPreviewControl : UserControl
 {
     private readonly IBellDualCameraService _dualCamera;
     private readonly IRoiSettingsService _roiSettingsService;
-    private readonly ILedColorThresholdProvider _thresholdProvider;
+    private readonly ILedDetectionService _ledDetectionService;
     
     private readonly ConcurrentQueue<Bitmap> _camera1FrameBuffer = new();
     private readonly ConcurrentQueue<Bitmap> _camera2FrameBuffer = new();
@@ -37,7 +37,7 @@ public partial class BellCameraPreviewControl : UserControl
     // Camera 2 ROIs (bottom)
     private Rectangle _roi1SourceRect;  // Red
     private Color _roi1Color = Color.Red;
-    private bool _roi1PassedByTest;
+    private bool _showLedTestResult;
     
     private bool _roi2Customized;
     private bool _roi3Customized;
@@ -45,9 +45,6 @@ public partial class BellCameraPreviewControl : UserControl
     
     private bool _camera1RoiLoaded;
     private bool _camera2RoiLoaded;
-    
-    // LED color threshold profile for Bell device
-    private LedColorThresholdProfile? _bellThresholdProfile;
     
     // Drag & Drop state for Camera 1
     private int _draggedCamera1RoiIndex = -1;  // 0=ROI2, 1=ROI3
@@ -86,55 +83,14 @@ public partial class BellCameraPreviewControl : UserControl
     public BellCameraPreviewControl(
         IBellDualCameraService dualCamera,
         IRoiSettingsService roiSettingsService,
-        ILedColorThresholdProvider thresholdProvider)
+        ILedDetectionService ledDetectionService)
     {
         _dualCamera = dualCamera ?? throw new ArgumentNullException(nameof(dualCamera));
         _roiSettingsService = roiSettingsService ?? throw new ArgumentNullException(nameof(roiSettingsService));
-        _thresholdProvider = thresholdProvider ?? throw new ArgumentNullException(nameof(thresholdProvider));
+        _ledDetectionService = ledDetectionService ?? throw new ArgumentNullException(nameof(ledDetectionService));
         
         InitializeComponent();
         ApplyBellRoiLayout();
-        LoadBellThresholdProfile();
-    }
-
-    private void LoadBellThresholdProfile()
-    {
-        try
-        {
-            _bellThresholdProfile = _thresholdProvider.GetProfile("bell");
-            
-            // Keep ROI1 red strict. ROI2/ROI3 are temporarily relaxed while they are ignored by production test.
-            RelaxGreenAndOrangeThresholds();
-        }
-        catch (Exception ex)
-        {
-            System.Diagnostics.Debug.WriteLine($"Failed to load Bell threshold profile: {ex.Message}");
-            // Will use default profile if loading fails
-        }
-    }
-
-    private void RelaxGreenAndOrangeThresholds()
-    {
-        if (_bellThresholdProfile == null)
-        {
-            return;
-        }
-
-        // Relax Green threshold: lower minimum green value and ratio requirements
-        _bellThresholdProfile.Green.GreenMin = 120;  // Was 170, now 120
-        _bellThresholdProfile.Green.RedMax = 200;    // Was 160, now 200
-        _bellThresholdProfile.Green.BlueMax = 200;   // Was 160, now 200
-        _bellThresholdProfile.Green.GreenToRedMin = 1.0;   // Was 1.25, now 1.0
-        _bellThresholdProfile.Green.GreenToBlueMin = 1.0;  // Was 1.25, now 1.0
-
-        // Relax Orange threshold: lower minimum values
-        _bellThresholdProfile.Orange.RedMin = 150;    // Was 200, now 150
-        _bellThresholdProfile.Orange.GreenMin = 80;   // Was 100, now 80
-        _bellThresholdProfile.Orange.GreenMax = 200;  // Was 180, now 200
-        _bellThresholdProfile.Orange.BlueMax = 120;   // Was 100, now 120
-        _bellThresholdProfile.Orange.RedToGreenMin = 1.1;  // Was 1.3, now 1.1
-        _bellThresholdProfile.Orange.RedToBlueMin = 1.5;   // Was 2.0, now 1.5
-        _bellThresholdProfile.Orange.GreenToBlueMin = 1.0; // Was 1.2, now 1.0
     }
 
     private void InitializeComponent()
@@ -262,23 +218,39 @@ public partial class BellCameraPreviewControl : UserControl
         _pictureBox2.Invalidate();
     }
 
-    public void SetRoi2Detected(bool detected)
+    public void SetLedTestMode(bool enabled)
     {
-        _roi2Color = detected ? Color.Lime : Color.Red;
-        _pictureBox1.Invalidate();
-    }
+        if (_showLedTestResult == enabled)
+            return;
 
-    public void SetRoi3Detected(bool detected)
-    {
-        _roi3Color = detected ? Color.Lime : Color.Red;
+        _showLedTestResult = enabled;
+        _roi1Color = Color.Red;
+        _roi2Color = Color.Red;
+        _roi3Color = Color.Red;
         _pictureBox1.Invalidate();
-    }
-
-    public void SetRoi1Detected(bool detected)
-    {
-        _roi1PassedByTest = detected;
-        _roi1Color = detected ? Color.Lime : Color.Red;
         _pictureBox2.Invalidate();
+    }
+
+    public void SetLedTestRoiPassed(int roiNumber)
+    {
+        if (!_showLedTestResult)
+            return;
+
+        switch (roiNumber)
+        {
+            case 1:
+                _roi1Color = Color.Lime;
+                _pictureBox2.Invalidate();
+                break;
+            case 2:
+                _roi2Color = Color.Lime;
+                _pictureBox1.Invalidate();
+                break;
+            case 3:
+                _roi3Color = Color.Lime;
+                _pictureBox1.Invalidate();
+                break;
+        }
     }
 
     public Rectangle GetRoi2SourceRect() => _roi2SourceRect;
@@ -376,19 +348,10 @@ public partial class BellCameraPreviewControl : UserControl
             _camera1RoiLoaded = true;
         }
 
-        // Auto-detect LED colors in ROI2 and ROI3
-        var roi2Detected = IsMultiColorDetectedInRoi(newFrame, _roi2SourceRect, ExpectedLedColor.Blue, ExpectedLedColor.Red);
-        var roi3Detected = IsMultiColorDetectedInRoi(newFrame, _roi3SourceRect, ExpectedLedColor.Green, ExpectedLedColor.Orange);
-        
-        _roi2Color = roi2Detected ? Color.Lime : Color.Red;
-        _roi3Color = roi3Detected ? Color.Lime : Color.Red;
-
-        // Debug: ALWAYS log to compare with ROI1
-        LogRoi2DebugInfo(newFrame, roi2Detected);
-        
-        if (!roi3Detected)
+        if (!_showLedTestResult)
         {
-            LogRoi3DebugInfo(newFrame);
+            _roi2Color = _ledDetectionService.IsBellPreviewRoiDetected(newFrame, _roi2SourceRect, 2) ? Color.Lime : Color.Red;
+            _roi3Color = _ledDetectionService.IsBellPreviewRoiDetected(newFrame, _roi3SourceRect, 3) ? Color.Lime : Color.Red;
         }
 
         _pictureBox1.Image = newFrame;
@@ -396,38 +359,6 @@ public partial class BellCameraPreviewControl : UserControl
 
         _previousCamera1Frame?.Dispose();
         _previousCamera1Frame = newFrame;
-    }
-
-    private void LogRoi3DebugInfo(Bitmap frame)
-    {
-        try
-        {
-            var boundedRoi = Rectangle.Intersect(new Rectangle(Point.Empty, frame.Size), _roi3SourceRect);
-            if (boundedRoi.Width <= 0 || boundedRoi.Height <= 0)
-            {
-                System.Diagnostics.Debug.WriteLine($"[ROI3] Invalid ROI bounds: {_roi3SourceRect}");
-                return;
-            }
-
-            // Sample center pixel
-            var centerX = boundedRoi.X + boundedRoi.Width / 2;
-            var centerY = boundedRoi.Y + boundedRoi.Height / 2;
-            var centerPixel = frame.GetPixel(centerX, centerY);
-
-            var hue = centerPixel.GetHue();
-            var saturation = centerPixel.GetSaturation();
-            var value = Math.Max(centerPixel.R, Math.Max(centerPixel.G, centerPixel.B)) / 255.0;
-            var isGreen = IsBellHsvColor(centerPixel, ExpectedLedColor.Green);
-            var isOrange = IsBellHsvColor(centerPixel, ExpectedLedColor.Orange);
-
-            System.Diagnostics.Debug.WriteLine(
-                $"[ROI3] Center({centerX},{centerY}) RGB=({centerPixel.R},{centerPixel.G},{centerPixel.B}) " +
-                $"HSV=({hue:0.#},{saturation:0.##},{value:0.##}) Green={isGreen} Orange={isOrange}");
-        }
-        catch (Exception ex)
-        {
-            System.Diagnostics.Debug.WriteLine($"[ROI3] Debug logging failed: {ex.Message}");
-        }
     }
 
     private void UpdateCamera2Frame(Bitmap newFrame)
@@ -441,88 +372,14 @@ public partial class BellCameraPreviewControl : UserControl
             _camera2RoiLoaded = true;
         }
 
-        // ROI1 is validated by the production LED test using baseline brightness.
-        // Do not auto-pass it from static red lens color in live preview.
-        _roi1Color = _roi1PassedByTest ? Color.Lime : Color.Red;
-        LogRoi1DebugInfo(newFrame, detected: false);
+        if (!_showLedTestResult)
+            _roi1Color = _ledDetectionService.IsBellPreviewRoiDetected(newFrame, _roi1SourceRect, 1) ? Color.Lime : Color.Red;
 
         _pictureBox2.Image = newFrame;
         _pictureBox2.Invalidate();
 
         _previousCamera2Frame?.Dispose();
         _previousCamera2Frame = newFrame;
-    }
-
-    private void LogRoi1DebugInfo(Bitmap frame, bool detected)
-    {
-        try
-        {
-            var boundedRoi = Rectangle.Intersect(new Rectangle(Point.Empty, frame.Size), _roi1SourceRect);
-            if (boundedRoi.Width <= 0 || boundedRoi.Height <= 0)
-            {
-                System.Diagnostics.Debug.WriteLine($"[ROI1] Invalid ROI bounds: {_roi1SourceRect}");
-                return;
-            }
-
-            // Sample center pixel
-            var centerX = boundedRoi.X + boundedRoi.Width / 2;
-            var centerY = boundedRoi.Y + boundedRoi.Height / 2;
-            var centerPixel = frame.GetPixel(centerX, centerY);
-
-            var hue = centerPixel.GetHue();
-            var saturation = centerPixel.GetSaturation();
-            var value = Math.Max(centerPixel.R, Math.Max(centerPixel.G, centerPixel.B)) / 255.0;
-            var isRed = IsBellHsvColor(centerPixel, ExpectedLedColor.Red);
-
-            // Sample 4 corner pixels to see variation
-            var topLeft = frame.GetPixel(boundedRoi.Left, boundedRoi.Top);
-            var topRight = frame.GetPixel(Math.Min(frame.Width - 1, boundedRoi.Right - 1), boundedRoi.Top);
-            var bottomLeft = frame.GetPixel(boundedRoi.Left, Math.Min(frame.Height - 1, boundedRoi.Bottom - 1));
-            var bottomRight = frame.GetPixel(Math.Min(frame.Width - 1, boundedRoi.Right - 1), Math.Min(frame.Height - 1, boundedRoi.Bottom - 1));
-
-            System.Diagnostics.Debug.WriteLine(
-                $"[ROI1] DETECTED={detected} Center({centerX},{centerY}) RGB=({centerPixel.R},{centerPixel.G},{centerPixel.B}) " +
-                $"HSV=({hue:0.#},{saturation:0.##},{value:0.##}) Red={isRed}");
-            System.Diagnostics.Debug.WriteLine(
-                $"[ROI1] TL=({topLeft.R},{topLeft.G},{topLeft.B}) TR=({topRight.R},{topRight.G},{topRight.B}) " +
-                $"BL=({bottomLeft.R},{bottomLeft.G},{bottomLeft.B}) BR=({bottomRight.R},{bottomRight.G},{bottomRight.B})");
-        }
-        catch (Exception ex)
-        {
-            System.Diagnostics.Debug.WriteLine($"[ROI1] Debug logging failed: {ex.Message}");
-        }
-    }
-
-    private void LogRoi2DebugInfo(Bitmap frame, bool detected)
-    {
-        try
-        {
-            var boundedRoi = Rectangle.Intersect(new Rectangle(Point.Empty, frame.Size), _roi2SourceRect);
-            if (boundedRoi.Width <= 0 || boundedRoi.Height <= 0)
-            {
-                System.Diagnostics.Debug.WriteLine($"[ROI2] Invalid ROI bounds: {_roi2SourceRect}");
-                return;
-            }
-
-            // Sample center pixel
-            var centerX = boundedRoi.X + boundedRoi.Width / 2;
-            var centerY = boundedRoi.Y + boundedRoi.Height / 2;
-            var centerPixel = frame.GetPixel(centerX, centerY);
-
-            var hue = centerPixel.GetHue();
-            var saturation = centerPixel.GetSaturation();
-            var value = Math.Max(centerPixel.R, Math.Max(centerPixel.G, centerPixel.B)) / 255.0;
-            var isBlue = IsBellHsvColor(centerPixel, ExpectedLedColor.Blue);
-            var isRed = IsBellHsvColor(centerPixel, ExpectedLedColor.Red);
-
-            System.Diagnostics.Debug.WriteLine(
-                $"[ROI2] DETECTED={detected} Center({centerX},{centerY}) RGB=({centerPixel.R},{centerPixel.G},{centerPixel.B}) " +
-                $"HSV=({hue:0.#},{saturation:0.##},{value:0.##}) Blue={isBlue} Red={isRed}");
-        }
-        catch (Exception ex)
-        {
-            System.Diagnostics.Debug.WriteLine($"[ROI2] Debug logging failed: {ex.Message}");
-        }
     }
 
     private void PictureBox1_Paint(object? sender, PaintEventArgs e)
@@ -1153,108 +1010,6 @@ public partial class BellCameraPreviewControl : UserControl
         _pictureBox2.Invalidate();
     }
 
-    private bool IsExpectedLedDetectedInRoi(Bitmap frame, Rectangle roi, ExpectedLedColor expectedColor)
-    {
-        var boundedRoi = Rectangle.Intersect(new Rectangle(Point.Empty, frame.Size), roi);
-        if (boundedRoi.Width <= 0 || boundedRoi.Height <= 0)
-        {
-            return false;
-        }
-
-        const int sampleStep = 4;
-        for (var y = boundedRoi.Top; y < boundedRoi.Bottom; y += sampleStep)
-        {
-            for (var x = boundedRoi.Left; x < boundedRoi.Right; x += sampleStep)
-            {
-                if (IsExpectedLedColor(frame.GetPixel(x, y), expectedColor))
-                {
-                    return true;
-                }
-            }
-        }
-
-        return false;
-    }
-
-    private bool IsExpectedLedColor(Color color, ExpectedLedColor expectedColor)
-    {
-        return expectedColor switch
-        {
-            ExpectedLedColor.Blue => IsBellHsvColor(color, ExpectedLedColor.Blue),
-            ExpectedLedColor.Red => IsBellHsvColor(color, ExpectedLedColor.Red),
-            ExpectedLedColor.Green => IsBellHsvColor(color, ExpectedLedColor.Green),
-            ExpectedLedColor.Orange => IsBellHsvColor(color, ExpectedLedColor.Orange),
-            _ => false,
-        };
-    }
-
-    private static bool IsBellHsvColor(Color color, ExpectedLedColor expectedColor)
-    {
-        var hue = color.GetHue();
-        var saturation = color.GetSaturation();
-        var value = Math.Max(color.R, Math.Max(color.G, color.B)) / 255.0;
-
-        if (saturation < 0.40 || value < 0.60)
-        {
-            return false;
-        }
-
-        return expectedColor switch
-        {
-            ExpectedLedColor.Red => IsHueInRange(hue, 350, 360) || IsHueInRange(hue, 0, 18),
-            ExpectedLedColor.Green => IsHueInRange(hue, 95, 160),
-            ExpectedLedColor.Blue => IsHueInRange(hue, 185, 230),
-            ExpectedLedColor.Orange => IsHueInRange(hue, 20, 38),
-            _ => false,
-        };
-    }
-
-    private static bool IsHueInRange(float hue, float min, float max)
-    {
-        return hue >= min && hue <= max;
-    }
-
-    private bool IsMultiColorDetectedInRoi(Bitmap frame, Rectangle roi, ExpectedLedColor color1, ExpectedLedColor? color2 = null)
-    {
-        var boundedRoi = Rectangle.Intersect(new Rectangle(Point.Empty, frame.Size), roi);
-        if (boundedRoi.Width <= 0 || boundedRoi.Height <= 0)
-        {
-            return false;
-        }
-
-        const int sampleStep = 4;
-
-        if (color2 is null)
-        {
-            for (var y = boundedRoi.Top; y < boundedRoi.Bottom; y += sampleStep)
-            {
-                for (var x = boundedRoi.Left; x < boundedRoi.Right; x += sampleStep)
-                {
-                    if (IsExpectedLedColor(frame.GetPixel(x, y), color1))
-                    {
-                        return true;
-                    }
-                }
-            }
-            return false;
-        }
-
-        // Check for either color1 OR color2
-        for (var y = boundedRoi.Top; y < boundedRoi.Bottom; y += sampleStep)
-        {
-            for (var x = boundedRoi.Left; x < boundedRoi.Right; x += sampleStep)
-            {
-                var pixel = frame.GetPixel(x, y);
-                if (IsExpectedLedColor(pixel, color1) || IsExpectedLedColor(pixel, color2.Value))
-                {
-                    return true;
-                }
-            }
-        }
-
-        return false;
-    }
-
     private static Rectangle ScaleRoi(Rectangle roi, float scaleX, float scaleY)
     {
         return new Rectangle(
@@ -1331,14 +1086,6 @@ public partial class BellCameraPreviewControl : UserControl
         {
             throw new ArgumentOutOfRangeException(nameof(roi), $"{name} must have positive size.");
         }
-    }
-
-    private enum ExpectedLedColor
-    {
-        Blue,
-        Red,
-        Green,
-        Orange,
     }
 
     protected override void OnHandleDestroyed(EventArgs e)

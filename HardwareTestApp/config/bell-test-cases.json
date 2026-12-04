@@ -92,36 +92,38 @@
     "steps": [
       {
         "order": 1,
-        "description": "Step 1: Check Relay IDLE - Read Input2/3 (expect HIGH = 0x01)",
-        "command": "G6T_READ_INPUT2_EXPECT_HIGH; G6T_READ_INPUT3_EXPECT_HIGH",
-        "expectedLed": "",
-        "timeout": 2000,
-        "maxRetry": 0
-      },
-      {
-        "order": 2,
-        "description": "Step 2: RS485 relay_on 0x16",
+        "description": "Step 1: Send RS485 relay_on 0x16 without waiting for ACK",
         "command": "RS485_RELAY_ON",
         "expectedLed": "",
         "timeout": 3000,
         "maxRetry": 0
       },
       {
-        "order": 3,
-        "description": "Step 3: Check Relay ACTIVE - Read Input2/3 (expect LOW = 0x00)",
+        "order": 2,
+        "description": "Step 2: After relay_on, Input2 and Input3 must both return LOW (0x00)",
         "command": "G6T_READ_INPUT2_EXPECT_LOW; G6T_READ_INPUT3_EXPECT_LOW",
         "expectedLed": "",
-        "timeout": 2000,
+        "timeout": 5500,
+        "maxRetry": 0
+      },
+      {
+        "order": 3,
+        "description": "Step 3: Send RS485 relay_off 0x17 even if the ON check failed",
+        "command": "RS485_RELAY_OFF",
+        "expectedLed": "",
+        "timeout": 3000,
+        "maxRetry": 0
+      },
+      {
+        "order": 4,
+        "description": "Step 4: After relay_off, Input2 and Input3 must both return HIGH (0x01)",
+        "command": "G6T_READ_INPUT2_EXPECT_HIGH; G6T_READ_INPUT3_EXPECT_HIGH",
+        "expectedLed": "",
+        "timeout": 6500,
         "maxRetry": 0
       }
     ],
-    "teardown": [
-      {
-        "order": 1,
-        "description": "RS485 relay_off 0x17 cleanup",
-        "command": "RS485_RELAY_OFF"
-      }
-    ]
+    "teardown": []
   },
   {
     "id": "TC_BELL_10",

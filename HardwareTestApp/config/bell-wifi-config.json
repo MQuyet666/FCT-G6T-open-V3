@@ -102,7 +102,6 @@
     "buttonTestBeforeButton3On": 500,
     "buttonTestBeforeButton3Off": 500,
     "buttonTestAfterButton3Off": 500,
-    "relayTestPreCleanup": 200,
     "relayTestBetweenInputReads": 200,
     "relayTestAfterRelayOn": 1500,
     "relayTestAfterRelayOff": 200,

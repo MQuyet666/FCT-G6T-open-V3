@@ -1055,7 +1055,7 @@ public class BellDeviceTestService : IBellDeviceTestService
             progress?.Report($"[INFO] Button Test PASS: delay {afterButtonTestDelay}ms truoc khi chay Relay Test.");
             await Task.Delay(afterButtonTestDelay, ct).ConfigureAwait(false);
 
-            progress?.Report("[STEP 2.8] Relay Test - Check Input2/3 IDLE → RS485 relay_on → Check Input2/3 ACTIVE");
+            progress?.Report("[STEP 2.8] Relay Test - relay_on: Input2/3 LOW, relay_off: Input2/3 HIGH");
             var relayResult = await RunRelayTestAsync(progress, ct).ConfigureAwait(false);
             results.Add(relayResult);
 
@@ -1257,204 +1257,98 @@ public class BellDeviceTestService : IBellDeviceTestService
         };
     }
 
-    /// <summary>
-    /// Kiểm tra Input2 theo chuỗi HIGH → LOW → HIGH khi bật rồi tắt relay.
-    /// Input3 chỉ dùng để ghi log tham khảo.
-    /// </summary>
     private async Task<TestStepResult> RunRelayTestAsync(
         IProgress<string>? progress,
         CancellationToken ct)
     {
         const string stepName = "Relay Test";
-        
-        // Frame definitions - Input2 = index 0x02, Input3 = index 0x03
-        // Note: ReadInput1Async dùng index 0x02, ReadInput2Async dùng index 0x03
-        byte[] rxInputHigh = new byte[] { 0x1F, 0x2F, 0x3F, 0xFF, 0x01, 0x09, 0x01, 0xE6 }; // HIGH = 0x01 = idle
-        byte[] rxInputLow = new byte[] { 0x1F, 0x2F, 0x3F, 0xFF, 0x01, 0x09, 0x00, 0xE7 };  // LOW = 0x00 = active
+        byte[] rxInputLow = { 0x1F, 0x2F, 0x3F, 0xFF, 0x01, 0x09, 0x00, 0xE7 };
+        byte[] rxInputHigh = { 0x1F, 0x2F, 0x3F, 0xFF, 0x01, 0x09, 0x01, 0xE6 };
+        var onPassed = false;
+        var offSent = false;
+        var offPassed = false;
+        var betweenReadsDelay = _wifiConfig?.TestDelays.RelayTestBetweenInputReads ?? 200;
 
+        ct.ThrowIfCancellationRequested();
         try
         {
-            // ========================================
-            // PHẦN 0: Pre-cleanup - Đảm bảo relay OFF trước khi test
-            // ========================================
-            progress?.Report($"[STEP 0/4] {stepName}: Pre-cleanup - Gui RS485 relay_off (no-ACK)");
+            progress?.Report($"[STEP 1/2] {stepName}: Gui relay_on (0x16), sau do kiem tra Input2 va Input3 deu LOW.");
+            await _rs485Service!.SendRelayOnNoAckAsync(progress, ct).ConfigureAwait(false);
+            await Task.Delay(_wifiConfig?.TestDelays.RelayTestAfterRelayOn ?? 1500, ct).ConfigureAwait(false);
+
+            var input2On = await CheckRelayInputAsync("ON", 2, _testOrchestrator.ReadInput1Async,
+                rxInputLow, _testSettings.RelayInputTimeoutMs, progress, ct).ConfigureAwait(false);
+            await Task.Delay(betweenReadsDelay, ct).ConfigureAwait(false);
+            var input3On = await CheckRelayInputAsync("ON", 3, _testOrchestrator.ReadInput2Async,
+                rxInputLow, _testSettings.RelayInput3ActiveTimeoutMs, progress, ct).ConfigureAwait(false);
+            onPassed = input2On && input3On;
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested &&
+            ex is (TimeoutException or InvalidOperationException or HardwareException or IOException or UnauthorizedAccessException))
+        {
+            progress?.Report($"[WARN] {stepName} ON: Loi gui relay_on: {ex.Message}");
+        }
+        finally
+        {
+            // The relay may have closed even if sending or verifying ON failed.
+            progress?.Report($"[STEP 2/2] {stepName}: Gui relay_off (0x17), sau do kiem tra Input2 va Input3 deu HIGH.");
             try
             {
-                var relayPreCleanupDelay = _wifiConfig?.TestDelays.RelayTestPreCleanup ?? 200;
-                await _rs485Service!.SendRelayOffNoAckAsync(progress, ct).ConfigureAwait(false);
-                await Task.Delay(relayPreCleanupDelay, ct).ConfigureAwait(false);
-                progress?.Report($"[INFO] {stepName}: Pre-cleanup relay_off da gui");
+                await _rs485Service!.SendRelayOffNoAckAsync(progress, CancellationToken.None).ConfigureAwait(false);
+                offSent = true;
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is TimeoutException or InvalidOperationException or HardwareException or IOException or UnauthorizedAccessException)
             {
-                progress?.Report($"[WARN] {stepName}: Pre-cleanup relay_off loi: {ex.Message}, nhung tiep tuc test");
+                progress?.Report($"[WARN] {stepName} OFF: Loi gui relay_off, chua xac nhan relay da nha: {ex.Message}");
             }
-
-            // ========================================
-            // PHẦN 1: Kiểm tra Relay IDLE (chưa có relay_on)
-            // ========================================
-            progress?.Report($"[STEP 1/4] {stepName}: Kiem tra Input2 IDLE (expect HIGH = 0x01, relay chua active)");
-
-            // 1.1: Read Input2 (index 0x02) - expect HIGH
-            progress?.Report($"[INFO] {stepName}: Gui G6T Read Input2 (index 0x02), expect HIGH = 0x01");
-            using var input2IdleCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            input2IdleCts.CancelAfter(_testSettings.RelayInputTimeoutMs);
-            var input2IdleResponse = await _testOrchestrator.ReadInput1Async(input2IdleCts.Token).ConfigureAwait(false); // ReadInput1Async = index 0x02
-            progress?.Report($"[TX][G6T] {BitConverter.ToString(input2IdleResponse.TxFrame).Replace("-", " ")}");
-            progress?.Report($"[RX][G6T] {BitConverter.ToString(input2IdleResponse.RxFrame).Replace("-", " ")}");
-
-            if (!input2IdleResponse.RxFrame.SequenceEqual(rxInputHigh))
-            {
-                var failMessage = $"[ACK][FAIL] {stepName} - Input2 IDLE khong PASS. Expected HIGH (0x01): {BitConverter.ToString(rxInputHigh).Replace("-", " ")}, Got: {BitConverter.ToString(input2IdleResponse.RxFrame).Replace("-", " ")}";
-                progress?.Report(failMessage);
-                await SendRelayOffCleanupAsync(stepName, progress, ct).ConfigureAwait(false);
-                return new TestStepResult { StepName = stepName, IsPassed = false, Message = failMessage };
-            }
-            var relayBetweenReadsDelay = _wifiConfig?.TestDelays.RelayTestBetweenInputReads ?? 200;
-            progress?.Report($"[ACK][PASS] {stepName} - Input2 IDLE = HIGH (0x01), relay chua active");
-            await Task.Delay(relayBetweenReadsDelay, ct).ConfigureAwait(false);
-
-            await LogRelayInput3Async(stepName, "IDLE", _testSettings.RelayInputTimeoutMs, progress, ct).ConfigureAwait(false);
-            await Task.Delay(relayBetweenReadsDelay, ct).ConfigureAwait(false);
-
-            // ========================================
-            // PHẦN 2: RS485 relay_on — fire-and-forget (Gateway không gửi ACK)
-            // ========================================
-            progress?.Report($"[STEP 2/4] {stepName}: Gui RS485 relay_on (0x16) toi DT COM (no-ACK)");
-            await _rs485Service!.SendRelayOnNoAckAsync(progress, ct).ConfigureAwait(false);
-            var relayAfterRelayOnDelay = _wifiConfig?.TestDelays.RelayTestAfterRelayOn ?? 1500;
-            progress?.Report($"[INFO] {stepName}: relay_on da gui, delay {relayAfterRelayOnDelay}ms cho relay dong truoc khi doc Input2/3");
-            await Task.Delay(relayAfterRelayOnDelay, ct).ConfigureAwait(false);
-
-            // ========================================
-            // PHẦN 3: Kiểm tra Relay ACTIVE (sau relay_on)
-            // ========================================
-            progress?.Report($"[STEP 3/4] {stepName}: Kiem tra Input2 ACTIVE (expect LOW = 0x00, relay da active)");
-
-            // 3.1: Read Input2 (index 0x02) - expect LOW
-            progress?.Report($"[INFO] {stepName}: Gui G6T Read Input2 (index 0x02), expect LOW = 0x00");
-            using var input2ActiveCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            input2ActiveCts.CancelAfter(_testSettings.RelayInputTimeoutMs);
-            var input2ActiveResponse = await _testOrchestrator.ReadInput1Async(input2ActiveCts.Token).ConfigureAwait(false); // ReadInput1Async = index 0x02
-            progress?.Report($"[TX][G6T] {BitConverter.ToString(input2ActiveResponse.TxFrame).Replace("-", " ")}");
-            progress?.Report($"[RX][G6T] {BitConverter.ToString(input2ActiveResponse.RxFrame).Replace("-", " ")}");
-
-            if (!input2ActiveResponse.RxFrame.SequenceEqual(rxInputLow))
-            {
-                var failMessage = $"[ACK][FAIL] {stepName} - Input2 ACTIVE khong PASS. Expected LOW (0x00): {BitConverter.ToString(rxInputLow).Replace("-", " ")}, Got: {BitConverter.ToString(input2ActiveResponse.RxFrame).Replace("-", " ")}";
-                progress?.Report(failMessage);
-                
-                // Cleanup
-                await SendRelayOffCleanupAsync(stepName, progress, ct).ConfigureAwait(false);
-                
-                return new TestStepResult { StepName = stepName, IsPassed = false, Message = failMessage };
-            }
-            progress?.Report($"[ACK][PASS] {stepName} - Input2 ACTIVE = LOW (0x00), relay da active");
-
-            await LogRelayInput3Async(stepName, "ACTIVE", _testSettings.RelayInput3ActiveTimeoutMs, progress, ct).ConfigureAwait(false);
-            return await VerifyRelayReleasedAsync(stepName, rxInputHigh, rxInputLow, progress, ct).ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is OperationCanceledException or TimeoutException or InvalidDataException or InvalidOperationException or HardwareException)
+
+        ct.ThrowIfCancellationRequested();
+        if (offSent)
         {
-            var failMessage = $"[ACK][FAIL] {stepName} - Exception: {ex.Message}";
-            progress?.Report(failMessage);
-            
-            await SendRelayOffCleanupAsync(stepName, progress, ct).ConfigureAwait(false);
+            await Task.Delay(_wifiConfig?.TestDelays.RelayTestAfterRelayOff ?? 200, ct).ConfigureAwait(false);
 
-            return new TestStepResult
-            {
-                StepName = stepName,
-                IsPassed = false,
-                Message = failMessage,
-            };
+            var input2Off = await CheckRelayInputAsync("OFF", 2, _testOrchestrator.ReadInput1Async,
+                rxInputHigh, _testSettings.RelayInputTimeoutMs, progress, ct).ConfigureAwait(false);
+            await Task.Delay(betweenReadsDelay, ct).ConfigureAwait(false);
+            var input3Off = await CheckRelayInputAsync("OFF", 3, _testOrchestrator.ReadInput2Async,
+                rxInputHigh, _testSettings.RelayInputTimeoutMs, progress, ct).ConfigureAwait(false);
+            offPassed = input2Off && input3Off;
         }
+
+        var passed = onPassed && offPassed;
+        var message = passed
+            ? $"[ACK][PASS] {stepName} - Input2 va Input3 deu LOW khi ON va HIGH khi OFF."
+            : $"[ACK][FAIL] {stepName} - ON: {(onPassed ? "PASS" : "FAIL")}, OFF: {(offPassed ? "PASS" : "FAIL")}.";
+        progress?.Report(message);
+        return new TestStepResult { StepName = stepName, IsPassed = passed, Message = message };
     }
 
-    private async Task LogRelayInput3Async(
-        string stepName, string phase, int timeoutMs, IProgress<string>? progress, CancellationToken ct)
+    private static async Task<bool> CheckRelayInputAsync(
+        string phase, int inputIndex, Func<CancellationToken, Task<G6TResponse>> readInput,
+        byte[] expectedFrame, int timeoutMs, IProgress<string>? progress, CancellationToken ct)
     {
-        progress?.Report($"[INFO] {stepName}: Doc Input3 {phase} (index 0x03) de tham khao.");
+        var context = $"Relay Test {phase} - Input{inputIndex}";
+        var expected = BitConverter.ToString(expectedFrame).Replace("-", " ");
         try
         {
-            using var input3Cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            input3Cts.CancelAfter(timeoutMs);
-            var response = await _testOrchestrator.ReadInput2Async(input3Cts.Token).ConfigureAwait(false);
+            using var inputCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            inputCts.CancelAfter(timeoutMs);
+            var response = await readInput(inputCts.Token).ConfigureAwait(false);
             progress?.Report($"[TX][G6T] {BitConverter.ToString(response.TxFrame).Replace("-", " ")}");
-            progress?.Report($"[RX][G6T] {BitConverter.ToString(response.RxFrame).Replace("-", " ")}");
-            if (response.RxFrame.Length > 6)
-                progress?.Report($"[INFO] {stepName} - Input3 {phase} = 0x{response.RxFrame[6]:X2} (tham khao).");
-        }
-        catch (Exception ex) when (!ct.IsCancellationRequested)
-        {
-            progress?.Report($"[WARN] {stepName} - Khong doc duoc Input3 {phase}: {ex.Message}");
-        }
-    }
+            var actual = BitConverter.ToString(response.RxFrame).Replace("-", " ");
+            progress?.Report($"[RX][G6T] {actual}");
 
-    private async Task<TestStepResult> VerifyRelayReleasedAsync(
-        string stepName, byte[] rxInputHigh, byte[] rxInputLow, IProgress<string>? progress, CancellationToken ct)
-    {
-        progress?.Report($"[STEP 4/4] {stepName}: Gui RS485 relay_off (0x17, no-ACK), sau do xac nhan Input2 HIGH.");
-        try
-        {
-            await _rs485Service!.SendRelayOffNoAckAsync(progress, ct).ConfigureAwait(false);
+            var passed = response.RxFrame.SequenceEqual(expectedFrame);
+            var result = passed ? "PASS" : "FAIL";
+            progress?.Report($"[INFO] {context}: {result}. Expected RX: {expected}. Actual RX: {actual}.");
+            return passed;
         }
-        catch (Exception ex) when (!ct.IsCancellationRequested)
+        catch (Exception ex) when (!ct.IsCancellationRequested &&
+            ex is (TimeoutException or OperationCanceledException or InvalidDataException or InvalidOperationException or HardwareException or IOException or UnauthorizedAccessException))
         {
-            var message = $"[ACK][FAIL] {stepName} - Loi gui relay_off: {ex.Message}";
-            progress?.Report(message);
-            return new TestStepResult { StepName = stepName, IsPassed = false, Message = message };
-        }
-
-        var afterOffDelay = _wifiConfig?.TestDelays.RelayTestAfterRelayOff ?? 200;
-        progress?.Report($"[INFO] {stepName}: Cho {afterOffDelay}ms sau relay_off truoc khi doc lai Input2.");
-        await Task.Delay(afterOffDelay, ct).ConfigureAwait(false);
-
-        G6TResponse response;
-        try
-        {
-            using var input2Cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            input2Cts.CancelAfter(_testSettings.RelayInputTimeoutMs);
-            response = await _testOrchestrator.ReadInput1Async(input2Cts.Token).ConfigureAwait(false);
-        }
-        catch (Exception ex) when (!ct.IsCancellationRequested && ex is (TimeoutException or OperationCanceledException))
-        {
-            var message = $"[ACK][FAIL] {stepName} - Timeout doc Input2 sau relay_off (gioi han {_testSettings.RelayInputTimeoutMs}ms), chua xac nhan relay da nha.";
-            progress?.Report(message);
-            return new TestStepResult { StepName = stepName, IsPassed = false, Message = message };
-        }
-        catch (Exception ex) when (!ct.IsCancellationRequested && ex is (InvalidDataException or InvalidOperationException or HardwareException))
-        {
-            var message = $"[ACK][FAIL] {stepName} - Loi doc Input2 sau relay_off: {ex.Message}";
-            progress?.Report(message);
-            return new TestStepResult { StepName = stepName, IsPassed = false, Message = message };
-        }
-
-        progress?.Report($"[TX][G6T] {BitConverter.ToString(response.TxFrame).Replace("-", " ")}");
-        var rxFrame = BitConverter.ToString(response.RxFrame).Replace("-", " ");
-        progress?.Report($"[RX][G6T] {rxFrame}");
-        var released = response.RxFrame.SequenceEqual(rxInputHigh);
-        var resultMessage = released
-            ? $"[ACK][PASS] {stepName} - Input2 HIGH (IDLE) -> LOW (ACTIVE) -> HIGH (relay da nha)."
-            : response.RxFrame.SequenceEqual(rxInputLow)
-                ? $"[ACK][FAIL] {stepName} - Input2 van LOW (0x00) sau relay_off, relay chua nha."
-                : $"[ACK][FAIL] {stepName} - Frame Input2 sau relay_off khong hop le. RX: {rxFrame}";
-        progress?.Report(resultMessage);
-        return new TestStepResult { StepName = stepName, IsPassed = released, Message = resultMessage };
-    }
-
-    private async Task SendRelayOffCleanupAsync(string context, IProgress<string>? progress, CancellationToken ct)
-    {
-        try
-        {
-            var relayCleanupDelay = _wifiConfig?.TestDelays.RelayTestPreCleanup ?? 200;
-            progress?.Report($"[CLEANUP] {context}: gui RS485 relay_off (0x17) no-ACK, delay {relayCleanupDelay}ms.");
-            await _rs485Service!.SendRelayOffNoAckAsync(progress, ct).ConfigureAwait(false);
-            await Task.Delay(relayCleanupDelay, ct).ConfigureAwait(false);
-            progress?.Report($"[INFO] {context}: relay_off da gui.");
-        }
-        catch (Exception ex)
-        {
-            progress?.Report($"[WARN] {context}: relay_off cleanup loi: {ex.Message}");
+            progress?.Report($"[WARN] {context}: FAIL. Expected RX: {expected}. Loi doc: {ex.Message}");
+            return false;
         }
     }
 

@@ -28,7 +28,7 @@ namespace FCT.G6T.Presentation.Forms
         private readonly IFirmwareProgrammingService _firmwareProgrammingService;
         private readonly IFlashComPortService _flashComPortService;
         private readonly IRoiSettingsService _roiSettingsService;
-        private readonly ILedColorThresholdProvider _thresholdProvider;
+        private readonly ILedDetectionService _ledDetectionService;
         private readonly IRfpFlashAutomationService _rfpFlashService; // 🆕 RFP Flash Automation
         private CameraPreviewControl? _cameraPreview;
         private BellCameraPreviewControl? _bellCameraPreview;
@@ -73,7 +73,7 @@ namespace FCT.G6T.Presentation.Forms
             _firmwareProgrammingService = null!;
             _flashComPortService = null!;
             _roiSettingsService = null!;
-            _thresholdProvider = null!;
+            _ledDetectionService = null!;
             _rfpFlashService = null!; // 🆕 RFP Flash Automation
             _cameraPreview = null!;
             _bellCameraPreview = null!;
@@ -94,7 +94,7 @@ namespace FCT.G6T.Presentation.Forms
             IFirmwareProgrammingService firmwareProgrammingService,
             IFlashComPortService flashComPortService,
             IRoiSettingsService roiSettingsService,
-            ILedColorThresholdProvider thresholdProvider,
+            ILedDetectionService ledDetectionService,
             IRfpFlashAutomationService rfpFlashService) // 🆕 RFP Flash Automation
         {
             InitializeComponent();
@@ -113,7 +113,7 @@ namespace FCT.G6T.Presentation.Forms
             _firmwareProgrammingService = firmwareProgrammingService;
             _flashComPortService = flashComPortService;
             _roiSettingsService = roiSettingsService;
-            _thresholdProvider = thresholdProvider;
+            _ledDetectionService = ledDetectionService;
             _rfpFlashService = rfpFlashService; // 🆕 RFP Flash Automation
 
             // Initialize camera controls
@@ -136,7 +136,7 @@ namespace FCT.G6T.Presentation.Forms
             pnlCamera.Controls.Add(_cameraPreview);
 
             // Create dual camera preview control (for Bell)
-            _bellCameraPreview = new BellCameraPreviewControl(_bellDualCameraService, _roiSettingsService, _thresholdProvider);
+            _bellCameraPreview = new BellCameraPreviewControl(_bellDualCameraService, _roiSettingsService, _ledDetectionService);
             _bellCameraPreview.Dock = DockStyle.Fill;
             _bellCameraPreview.Visible = false;
             pnlCamera.Controls.Add(_bellCameraPreview);
@@ -244,11 +244,7 @@ namespace FCT.G6T.Presentation.Forms
                 var ct = _testCts.Token;
                 txtSerial.Clear();
                 if (isBellDevice)
-                {
-                    _bellCameraPreview?.SetRoi1Detected(false);
-                    _bellCameraPreview?.SetRoi2Detected(false);
-                    _bellCameraPreview?.SetRoi3Detected(false);
-                }
+                    _bellCameraPreview?.SetLedTestMode(false);
                 else
                 {
                     _cameraPreview.SetRoi1Detected(false);
@@ -579,6 +575,7 @@ namespace FCT.G6T.Presentation.Forms
             }
             finally
             {
+                _bellCameraPreview?.SetLedTestMode(false);
                 _isRunningTest = false;
                 btnStart.Enabled = true;
                 SetDeviceSelectionEnabled(true);
@@ -1138,11 +1135,7 @@ namespace FCT.G6T.Presentation.Forms
             if (message.Equals("[ROI1][RESET]", StringComparison.OrdinalIgnoreCase))
             {
                 if (_currentDeviceType.Equals("bell", StringComparison.OrdinalIgnoreCase))
-                {
-                    _bellCameraPreview?.SetRoi1Detected(false);
-                    _bellCameraPreview?.SetRoi2Detected(false);
-                    _bellCameraPreview?.SetRoi3Detected(false);
-                }
+                    _bellCameraPreview?.SetLedTestMode(false);
                 else
                 {
                     _cameraPreview.SetRoi1Detected(false);
@@ -1156,7 +1149,7 @@ namespace FCT.G6T.Presentation.Forms
             {
                 if (_currentDeviceType.Equals("bell", StringComparison.OrdinalIgnoreCase))
                 {
-                    _bellCameraPreview?.SetRoi1Detected(true);
+                    _bellCameraPreview?.SetLedTestRoiPassed(1);
                 }
                 else
                 {
@@ -1178,14 +1171,14 @@ namespace FCT.G6T.Presentation.Forms
             if (_currentDeviceType.Equals("bell", StringComparison.OrdinalIgnoreCase) &&
                 message.Equals("[ROI2][PASS]", StringComparison.OrdinalIgnoreCase))
             {
-                _bellCameraPreview?.SetRoi2Detected(true);
+                _bellCameraPreview?.SetLedTestRoiPassed(2);
                 return;
             }
 
             if (_currentDeviceType.Equals("bell", StringComparison.OrdinalIgnoreCase) &&
                 message.Equals("[ROI3][PASS]", StringComparison.OrdinalIgnoreCase))
             {
-                _bellCameraPreview?.SetRoi3Detected(true);
+                _bellCameraPreview?.SetLedTestRoiPassed(3);
                 return;
             }
 
@@ -1222,6 +1215,12 @@ namespace FCT.G6T.Presentation.Forms
             // ========================================
             if (IsBellDevice)
             {
+                if (message.StartsWith("[STEP 2.3] LED Test -", StringComparison.OrdinalIgnoreCase))
+                    _bellCameraPreview?.SetLedTestMode(true);
+                else if (message.StartsWith("[ACK][PASS] LED Test -", StringComparison.OrdinalIgnoreCase) ||
+                         message.StartsWith("[ACK][FAIL] LED Test -", StringComparison.OrdinalIgnoreCase))
+                    _bellCameraPreview?.SetLedTestMode(false);
+
                 UpdateBellAggregateStepIndicator(message, "LED Test", "[STEP 2.3]");
                 UpdateBellAggregateStepIndicator(message, "Button Test", "[STEP 2.7]");
             }

@@ -138,7 +138,6 @@ public class TestDelays
     public int ButtonTestAfterButton3Off { get; set; } = 500;
     
     // Relay Test delays
-    public int RelayTestPreCleanup { get; set; } = 200;
     public int RelayTestBetweenInputReads { get; set; } = 200;
     public int RelayTestAfterRelayOn { get; set; } = 1500;
     public int RelayTestAfterRelayOff { get; set; } = 200;

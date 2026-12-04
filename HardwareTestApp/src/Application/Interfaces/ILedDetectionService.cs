@@ -4,6 +4,8 @@ namespace FCT.G6T.Application.Interfaces;
 
 public interface ILedDetectionService
 {
+    bool IsBellPreviewRoiDetected(Bitmap frame, Rectangle roi, int roiNumber);
+
     Task<TestStepResult> DetectSmokeLedColorsAsync(
         RoiRegion roi,
         string deviceType,

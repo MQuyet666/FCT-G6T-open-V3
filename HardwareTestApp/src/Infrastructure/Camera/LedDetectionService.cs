@@ -33,6 +33,27 @@ public sealed class LedDetectionService : ILedDetectionService
         _logger = logger;
     }
 
+    public bool IsBellPreviewRoiDetected(Bitmap frame, Rectangle roi, int roiNumber)
+    {
+        var boundedRoi = Rectangle.Intersect(new Rectangle(Point.Empty, frame.Size), roi);
+        if (boundedRoi.IsEmpty)
+            return false;
+
+        bool IsDetected(int roiIndex, LedColorFlags color)
+        {
+            var (matched, _, required) = CountBellRoiColorMatches(frame.GetPixel, boundedRoi, (roiIndex, color));
+            return matched >= required;
+        }
+
+        return roiNumber switch
+        {
+            1 => IsDetected(0, LedColorFlags.Red),
+            2 => IsDetected(1, LedColorFlags.Blue) || IsDetected(1, LedColorFlags.Red),
+            3 => IsDetected(2, LedColorFlags.Green) || IsDetected(2, LedColorFlags.Orange),
+            _ => throw new ArgumentOutOfRangeException(nameof(roiNumber)),
+        };
+    }
+
     public Task<TestStepResult> DetectSmokeLedColorsAsync(
         RoiRegion roi,
         string deviceType,
@@ -631,7 +652,10 @@ public sealed class LedDetectionService : ILedDetectionService
                     RememberBest(roi1Red, red);
                     roi1RedPassed = red.Matched >= red.Required;
                     if (roi1RedPassed)
+                    {
                         progress?.Report($"[INFO] {stepName}: Camera 2 dat ROI1 Red, {FormatMatch(red)}.");
+                        progress?.Report("[ROI1][PASS]");
+                    }
                 }
             }
             else if (stepIndex < sequence.Length && (stepIndex >= 3 || elapsed >= nextPollAt))
@@ -646,6 +670,10 @@ public sealed class LedDetectionService : ILedDetectionService
                 {
                     progress?.Report($"[INFO] {stepName}: Camera 1 dat buoc {stepIndex + 1}/{sequence.Length} " +
                         $"ROI{current.RoiIndex + 1} {FormatColorName(current.Color)}, {FormatMatch(match)}.");
+                    if (current == (1, LedColorFlags.Red))
+                        progress?.Report("[ROI2][PASS]");
+                    else if (current == (2, LedColorFlags.Orange))
+                        progress?.Report("[ROI3][PASS]");
                     stepIndex++;
                     if (stepIndex < sequence.Length)
                     {
@@ -672,9 +700,6 @@ public sealed class LedDetectionService : ILedDetectionService
 
             var message = $"[ACK][PASS] {stepName} - Camera 1: ROI2 Blue -> ROI2 Red -> ROI3 Green -> ROI3 Orange. Camera 2: ROI1 Red. {BestMatches()}";
             _logger.LogInformation("{Message}", message);
-            progress?.Report("[ROI1][PASS]");
-            progress?.Report("[ROI2][PASS]");
-            progress?.Report("[ROI3][PASS]");
             progress?.Report(message);
             return new TestStepResult { StepName = stepName, IsPassed = true, Message = message };
         }
@@ -995,6 +1020,17 @@ public sealed class LedDetectionService : ILedDetectionService
         CameraFrame baseline,
         TimeSpan frameElapsed)
     {
+        var (matched, sampled, required) = CountBellRoiColorMatches(
+            (x, y) => ReadBgrPixel(frame, x, y), roi, step, (x, y) => ReadBgrPixel(baseline, x, y));
+        return new BellColorMatch(matched, sampled, required, frameElapsed);
+    }
+
+    private (int Matched, int Sampled, int Required) CountBellRoiColorMatches(
+        Func<int, int, Color> readPixel,
+        Rectangle roi,
+        (int RoiIndex, LedColorFlags Color) step,
+        Func<int, int, Color>? readBaselinePixel = null)
+    {
         var threshold = step switch
         {
             (0, LedColorFlags.Red) => _bellLedColorThresholds.Roi1Red,
@@ -1004,15 +1040,14 @@ public sealed class LedDetectionService : ILedDetectionService
             (2, LedColorFlags.Orange) => _bellLedColorThresholds.Roi3Orange,
             _ => throw new InvalidOperationException($"Khong co nguong cho ROI{step.RoiIndex + 1} {step.Color}."),
         };
-        var (matched, sampled, required) = CountRoiColorMatches(
-            (x, y) => ReadBgrPixel(frame, x, y), roi, "bell", step.Color,
+        return CountRoiColorMatches(
+            readPixel, roi, "bell", step.Color,
             requiredRatio: 0.02,
             minimumRequiredMatches: 3,
-            readBaselinePixel: (x, y) => ReadBgrPixel(baseline, x, y),
+            readBaselinePixel: readBaselinePixel,
             minValueDelta: 0.18,
             bellColorThreshold: threshold,
             allowColorChange: step.RoiIndex != 0);
-        return new BellColorMatch(matched, sampled, required, frameElapsed);
     }
 
     private static Color ReadBgrPixel(CameraFrame frame, int x, int y)

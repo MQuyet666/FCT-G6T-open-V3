@@ -1,0 +1,101 @@
+THUẬT TOÁN NHẬN DIỆN MÀU LED CHUÔNG ĐÈN
+G7B Test System · Mã nguồn hiện tại · 02/12/2026
+
+1. ĐIỀU KIỆN PASS
+
+- Camera 1 cần xác nhận đủ bốn pha theo thứ tự.
+  Bước 1   ROI2 xanh dương
+  Bước 2   ROI2 đỏ
+  Bước 3   ROI3 xanh lá
+  Bước 4   ROI3 cam
+- Camera 2 theo dõi ROI1 đỏ độc lập từ đầu lượt. Chỉ cần thấy đỏ đủ ngưỡng
+  một lần trong cửa sổ đo. Đỏ có thể sáng trước, cùng lúc hoặc sau bất kỳ
+  pha nào của Camera 1. Khi đã đạt, kết quả được lưu đến cuối lượt.
+- LED Test chỉ PASS khi RS485 led_self_test (0x10) trả PASS và cả hai
+  camera đạt các điều kiện trên.
+
+2. ẢNH NỀN VÀ THỜI GIAN ĐO
+
+1) Lấy một khung hình mới từ mỗi camera làm ảnh nền. Dùng ROI2 và ROI3
+   trên Camera 1, ROI1 trên Camera 2. Vùng ROI lấy từ bố trí trên jig.
+2) Sau khi có ảnh nền, chờ testDelays.beforeLedTest (150 ms trong file
+   nguồn), rồi gửi led_self_test (0x10) qua RS485.
+3) Bắt đầu cửa sổ đo chung tại mốc gửi lệnh. Cả hai camera dùng chung
+   cửa sổ này. Bỏ khung trước mốc gửi, khung cũ hoặc trùng mốc của cùng
+   camera và khung có thời điểm nằm ngoài cửa sổ đo.
+4) Đọc màu từ dữ liệu điểm ảnh BGR24 của khung đã nhận. Bitmap dùng riêng
+   cho preview.
+
+File bell-wifi-config.json trong project hiện đặt 3.000 ms cho cửa sổ
+đo và 40 ms cho khoảng cách tối thiểu giữa các lượt xét ba pha đầu của
+Camera 1. Nếu ledDetectPollDelayMs = 0, app xét từng khung mới cho ba pha
+này. Pha cam và ROI1 đỏ được xét theo từng khung mới khi còn cần đo.
+
+3. CÁCH TÍNH MỘT ĐIỂM ẢNH ĐẠT
+
+App lấy mẫu mỗi 4 pixel theo chiều ngang và chiều dọc, bắt đầu từ góc
+trên trái của ROI. Từ từng điểm BGR24, app tính ba đại lượng.
+
+- H là góc màu đo bằng Color.GetHue().
+- S là độ bão hòa đo bằng Color.GetSaturation().
+- V = max(R, G, B) / 255.
+
+Một điểm trong khung hiện tại phải đồng thời thỏa dải H, S >= minSaturation
+và V >= minValue của pha đang đo. App còn so điểm đó với cùng tọa độ
+trong ảnh nền.
+
+- ROI1 đỏ cần V_hiện_tại - V_ảnh_nền >= 0,18.
+- ROI2 và ROI3 tính điểm đạt khi độ sáng tăng ít nhất 0,18 hoặc điểm ảnh
+  nền chưa đạt điều kiện màu của pha đang đo.
+
+Mỗi pha đạt khi số điểm khớp trong một khung hình >= số điểm yêu cầu.
+Số điểm yêu cầu = max(3, làm tròn lên 2% × số điểm đã lấy mẫu).
+Ví dụ ROI có 420 điểm mẫu cần ít nhất 9 điểm khớp. App tính điểm theo
+từng khung hình, không cộng dồn các điểm đạt từ nhiều khung.
+
+4. NGƯỠNG MÀU TRONG FILE CẤU HÌNH HIỆN TẠI
+
+Khóa           Camera và vùng               Hue                    S tối thiểu   V tối thiểu
+roi2Blue       Camera 1, ROI2 xanh dương    185°–245°               0,40          0,50
+roi2Red        Camera 1, ROI2 đỏ            350°–360° hoặc 0°–18°   0,40          0,60
+roi3Green      Camera 1, ROI3 xanh lá       95°–160°                0,40          0,50
+roi3Orange     Camera 1, ROI3 cam           20°–38°                 0,40          0,60
+roi1Red        Camera 2, ROI1 đỏ            350°–360° hoặc 0°–18°   0,40          0,60
+
+Các khóa nằm trong ledColorThresholds của config/bell-wifi-config.json.
+Với đỏ, minHue = 350 và maxHue = 18 biểu diễn dải màu đi qua mốc 360°/0°.
+ROI1 đỏ và ROI2 đỏ chỉnh độc lập. Ở mục thời gian, app đọc
+testSettings.ledDetectTimeoutMs và testSettings.ledDetectPollDelayMs.
+Chỉnh file JSON cạnh EXE rồi khởi động lại app để áp dụng. Giá trị
+đang dùng trên jig có thể khác bảng nếu file triển khai đã được chỉnh.
+
+5. CHUYỂN PHA TRÊN CAMERA 1
+
+Mỗi khung chỉ có thể chốt đạt một pha. Khi pha hiện tại đạt, app đo màu
+của pha tiếp theo trên cùng khung để kiểm tra màu đó có sáng sẵn hay
+không. Nếu màu kế tiếp đã đủ điểm ở khung này, app yêu cầu nó xuống
+dưới ngưỡng rồi lên lại đủ ngưỡng ở khung mới thì mới chốt đạt.
+
+Camera 2 không tham gia điều kiện chuyển pha trên Camera 1.
+
+6. ĐỌC LOG
+
+- Best by color ghi số điểm khớp cao nhất của màu trong các khung đã xét.
+  Ví dụ Orange=0/420, required 9, t=2745ms nghĩa là khung được ghi nhận
+  có 0 điểm cam khớp trên 420 điểm mẫu. Cần 9 điểm để đạt. Mốc t tính từ
+  lúc gửi lệnh.
+- NotChecked nghĩa là chưa có kết quả đo được ghi cho vùng đó. Camera 1
+  có thể chưa đến pha tương ứng.
+- Hết thời gian khi thiếu một trong các điều kiện thì bài test báo FAIL.
+  Log chỉ ra bước đang chờ trên Camera 1 và báo riêng nếu Camera 2 chưa
+  xác nhận đỏ. Nếu hàng đợi bị đầy và bỏ khung, app cũng không chốt PASS
+  cho kết quả camera.
+- Đèn nhìn sáng trên preview vẫn có thể thiếu điểm khớp. Ví dụ tâm ROI1
+  đỏ bị cháy trắng, vùng trắng thiếu độ bão hòa để được đếm là đỏ.
+
+Đối chiếu mã nguồn
+
+- LedDetectionService.cs · DetectBellLedFramesAsync, MeasureBellRoiColor,
+  CountRoiColorMatches và IsBellHsvColor.
+- BellDeviceTestService.cs · LED Test, gửi lệnh RS485 và chốt kết quả tổng.
+- BellWifiConfig.cs và bell-wifi-config.json · Các khóa cấu hình ngưỡng LED.

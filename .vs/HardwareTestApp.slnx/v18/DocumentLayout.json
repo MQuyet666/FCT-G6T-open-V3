@@ -3,12 +3,12 @@
   "WorkspaceRootPath": "D:\\EMIC\\Jig\\FCT_Roof\\FCT-G6T-open-V3\\",
   "Documents": [
     {
-      "AbsoluteMoniker": "D:0:0:{D0CEDBA4-F425-5CD6-FC5B-48F33534355E}|HardwareTestApp\\HardwareTestApp.csproj|d:\\emic\\jig\\fct_roof\\fct-g6t-open-v3\\hardwaretestapp\\config\\bell-wifi-config.json||{90A6B3A7-C1A3-4009-A288-E2FF89E96FA0}",
-      "RelativeMoniker": "D:0:0:{D0CEDBA4-F425-5CD6-FC5B-48F33534355E}|HardwareTestApp\\HardwareTestApp.csproj|solutionrelative:hardwaretestapp\\config\\bell-wifi-config.json||{90A6B3A7-C1A3-4009-A288-E2FF89E96FA0}"
-    },
-    {
       "AbsoluteMoniker": "D:0:0:{D0CEDBA4-F425-5CD6-FC5B-48F33534355E}|HardwareTestApp\\HardwareTestApp.csproj|d:\\emic\\jig\\fct_roof\\fct-g6t-open-v3\\hardwaretestapp\\hardwaretestapp.csproj||{FA3CD31E-987B-443A-9B81-186104E8DAC1}|",
       "RelativeMoniker": "D:0:0:{D0CEDBA4-F425-5CD6-FC5B-48F33534355E}|HardwareTestApp\\HardwareTestApp.csproj|solutionrelative:hardwaretestapp\\hardwaretestapp.csproj||{FA3CD31E-987B-443A-9B81-186104E8DAC1}|"
+    },
+    {
+      "AbsoluteMoniker": "D:0:0:{D0CEDBA4-F425-5CD6-FC5B-48F33534355E}|HardwareTestApp\\HardwareTestApp.csproj|d:\\emic\\jig\\fct_roof\\fct-g6t-open-v3\\hardwaretestapp\\config\\bell-wifi-config.json||{90A6B3A7-C1A3-4009-A288-E2FF89E96FA0}",
+      "RelativeMoniker": "D:0:0:{D0CEDBA4-F425-5CD6-FC5B-48F33534355E}|HardwareTestApp\\HardwareTestApp.csproj|solutionrelative:hardwaretestapp\\config\\bell-wifi-config.json||{90A6B3A7-C1A3-4009-A288-E2FF89E96FA0}"
     },
     {
       "AbsoluteMoniker": "D:0:0:{D0CEDBA4-F425-5CD6-FC5B-48F33534355E}|HardwareTestApp\\HardwareTestApp.csproj|d:\\emic\\jig\\fct_roof\\fct-g6t-open-v3\\hardwaretestapp\\program.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}",
@@ -218,7 +218,7 @@
       "DocumentGroups": [
         {
           "DockedHeight": 274,
-          "SelectedChildIndex": 7,
+          "SelectedChildIndex": 13,
           "Children": [
             {
               "$type": "Bookmark",
@@ -250,16 +250,15 @@
             },
             {
               "$type": "Document",
-              "DocumentIndex": 0,
+              "DocumentIndex": 1,
               "Title": "bell-wifi-config.json",
               "DocumentMoniker": "D:\\EMIC\\Jig\\FCT_Roof\\FCT-G6T-open-V3\\HardwareTestApp\\config\\bell-wifi-config.json",
               "RelativeDocumentMoniker": "HardwareTestApp\\config\\bell-wifi-config.json",
               "ToolTip": "D:\\EMIC\\Jig\\FCT_Roof\\FCT-G6T-open-V3\\HardwareTestApp\\config\\bell-wifi-config.json",
               "RelativeToolTip": "HardwareTestApp\\config\\bell-wifi-config.json",
-              "ViewState": "AgIAAFUAAAAAAAAAAAAowCwAAAATAAAAAAAAAA==",
+              "ViewState": "AgIAAH8AAAAAAAAAAAAAAFQAAAAcAAAAAAAAAA==",
               "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.001642|",
-              "WhenOpened": "2026-12-01T02:03:51.827Z",
-              "EditorCaption": ""
+              "WhenOpened": "2026-12-01T02:03:51.827Z"
             },
             {
               "$type": "Document",
@@ -323,7 +322,7 @@
             },
             {
               "$type": "Document",
-              "DocumentIndex": 1,
+              "DocumentIndex": 0,
               "Title": "HardwareTestApp.csproj",
               "DocumentMoniker": "D:\\EMIC\\Jig\\FCT_Roof\\FCT-G6T-open-V3\\HardwareTestApp\\HardwareTestApp.csproj",
               "RelativeDocumentMoniker": "HardwareTestApp\\HardwareTestApp.csproj",
@@ -780,7 +779,8 @@
               "RelativeToolTip": "HardwareTestApp\\src\\Presentation\\Controls\\CameraPreviewControl.cs",
               "ViewState": "AgIAAG8AAAAAAAAAAIBJwAcAAAAVAAAAAAAAAA==",
               "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000738|",
-              "WhenOpened": "2026-04-18T04:38:48.166Z"
+              "WhenOpened": "2026-04-18T04:38:48.166Z",
+              "EditorCaption": ""
             },
             {
               "$type": "Document",

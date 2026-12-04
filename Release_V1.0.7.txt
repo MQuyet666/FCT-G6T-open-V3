@@ -1,0 +1,43 @@
+# RELEASE NOTES
+
+**Software:** G7B Test System
+**Version:** v1.0.7
+**Release Date:** 03/12/2026
+**Release Type:** Feature Update / Bug Fix
+**Released By:** [Hoàng Minh Quyết]
+
+## 1. New Features
+
+- Bổ sung Input3 vào điều kiện chấm PASS/FAIL của bài kiểm tra rơ-le chuông đèn (`TC_BELL_08`). Cả hai đầu vào trên jig G6T được kiểm tra ở pha đóng và pha nhả rơ-le.
+
+## 2. Improvements
+
+- Log ghi rõ pha ON hoặc OFF, đầu vào được đọc, frame mong đợi và frame thực nhận. Khi đọc lỗi hoặc hết thời gian, log ghi lỗi theo từng đầu vào.
+- Nếu một đầu vào không đạt, phần mềm vẫn đọc đầu vào còn lại trong cùng pha để ghi nhận kết quả của cả hai.
+
+## 3. Bug Fixes
+
+- Khắc phục trường hợp Relay Test có thể PASS khi Input2 đạt nhưng Input3 sai trạng thái hoặc không đọc được.
+- Nếu pha ON thất bại, phần mềm vẫn thử gửi `relay_off`. Nếu gửi OFF thành công, phần mềm tiếp tục đọc cả hai đầu vào để kiểm tra trạng thái nhả.
+
+## 4. Modified Features
+
+### Relay Test
+
+| Pha | Lệnh PC gửi tới chuông đèn | Thời gian chờ mặc định | Frame RX yêu cầu cho từng đầu vào |
+| --- | --- | --- | --- |
+| ON | `relay_on (0x16)` | 1.500 ms | Input2 và Input3 đều trả `1F 2F 3F FF 01 09 00 E7` (LOW) |
+| OFF | `relay_off (0x17)` | 200 ms | Input2 và Input3 đều trả `1F 2F 3F FF 01 09 01 E6` (HIGH) |
+
+- PC gửi hai lệnh qua RS485 mà không chờ ACK. Sau mỗi lệnh, PC đọc Input2 rồi Input3 trên jig G6T.
+- Relay Test chỉ PASS khi cả bốn lần đọc trả đúng frame. Khi PASS, quy trình chuyển sang WDI Test. Khi FAIL, quy trình dừng tại Relay Test.
+
+## 5. Known Issues
+
+- Cần xác nhận trình tự đóng và nhả của cả hai rơ-le trên jig thật trước khi đưa lên chuyền.
+
+## 6. Notes
+
+- Có thể chỉnh thời gian chờ trong `config\bell-wifi-config.json` qua `relayTestAfterRelayOn`, `relayTestAfterRelayOff` và `relayTestBetweenInputReads`. Các giá trị tính bằng mili giây.
+- Mô tả `TC_BELL_08` trong `config\bell-test-cases.json` đã được cập nhật theo trình tự ON → OFF.
+- Build cấu hình Release thành công với 0 lỗi. Chưa kiểm tra trên jig thật.
