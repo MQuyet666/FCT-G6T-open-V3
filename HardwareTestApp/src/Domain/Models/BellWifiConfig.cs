@@ -70,6 +70,9 @@ public class BellTestSettings
     public int? G6tCommandAckTimeoutMs { get; set; }
     public int? LedDetectTimeoutMs { get; set; }
     public int? LedDetectPollDelayMs { get; set; }
+    public int Roi3OrangeTimeoutMs { get; set; } = 100;
+    public int LedRestoreSettleMs { get; set; } = 200;
+    public int LedRestoreTimeoutMs { get; set; } = 600;
 
     public int NtcMinTemperatureC { get; set; } = 15;
     public int NtcMaxTemperatureC { get; set; } = 45;

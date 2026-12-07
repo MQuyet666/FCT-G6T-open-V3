@@ -39,6 +39,12 @@ public interface ILedDetectionService
         CancellationToken ct = default,
         Func<CancellationToken, Task<long>>? startSequence = null);
 
+    Task<TestStepResult> VerifyBellLedRestAsync(
+        RoiRegion roi,
+        IReadOnlyList<RoiRegion>? bellRois,
+        IProgress<string>? progress,
+        CancellationToken ct = default);
+
     Task<TestStepResult> DetectBellWdiRoi2Roi3Async(
         RoiRegion roi,
         IReadOnlyList<RoiRegion>? bellRois,

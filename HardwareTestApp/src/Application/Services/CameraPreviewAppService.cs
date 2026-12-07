@@ -62,7 +62,7 @@ public class CameraPreviewAppService : ICameraPreviewAppService, IDisposable
         (_cameraService as IDisposable)?.Dispose();
     }
 
-    private static Bitmap ToBitmap(CameraFrame frame)
+    internal static Bitmap ToBitmap(CameraFrame frame)
     {
         if (!frame.HasValidBgr24Data)
             throw new InvalidDataException("Du lieu BGR24 cua camera khong hop le.");

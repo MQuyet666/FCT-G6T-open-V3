@@ -1,6 +1,13 @@
 {
   "ExpandedNodes": [
-    ""
+    "",
+    "\\HardwareTestApp",
+    "\\HardwareTestApp\\src",
+    "\\HardwareTestApp\\src\\Application",
+    "\\HardwareTestApp\\src\\Application\\Interfaces",
+    "\\HardwareTestApp\\src\\Application\\Services",
+    "\\HardwareTestApp\\src\\Domain"
   ],
+  "SelectedNode": "\\Thuat_Toan_Nhan_Dien_Mau_LED_Bell.txt",
   "PreviewInSolutionExplorer": false
 }
