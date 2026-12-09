@@ -412,6 +412,27 @@ public partial class BellCameraPreviewControl : UserControl
         var roi1OnView = ScaleRoi(_roi1SourceRect, scaleX, scaleY);
 
         DrawRoiWithHandles(e.Graphics, roi1OnView, _roi1Color, "ROI1-RED");
+        var boundedRoi = Rectangle.Intersect(new Rectangle(Point.Empty, _camera2FrameSize), _roi1SourceRect);
+        if (boundedRoi.Width <= 0 || boundedRoi.Height <= 0)
+            return;
+
+        var windows = _roiSettingsService.GetBellRoi1Windows(boundedRoi);
+        using var windowPen = new Pen(Color.Cyan);
+        var labelFont = SystemFonts.DefaultFont;
+        for (var i = 0; i < windows.Count; i++)
+        {
+            var window = windows[i];
+            if (window.Width <= 0 || window.Height <= 0)
+                continue;
+
+            var box = ScaleRoi(window, scaleX, scaleY);
+            e.Graphics.DrawRectangle(windowPen, box);
+            var name = BellRoi1Layout.GetName(i);
+            var labelSize = e.Graphics.MeasureString(name, labelFont);
+            var labelX = Math.Max(0, box.Left + (box.Width - labelSize.Width) / 2);
+            var labelY = i % 2 == 0 ? box.Top - labelSize.Height : box.Bottom;
+            e.Graphics.DrawString(name, labelFont, Brushes.Cyan, labelX, Math.Max(0, labelY));
+        }
     }
 
     private void PictureBox2_MouseDown(object? sender, MouseEventArgs e)

@@ -71,6 +71,9 @@ public class BellTestSettings
     public int? LedDetectTimeoutMs { get; set; }
     public int? LedDetectPollDelayMs { get; set; }
     public int Roi3OrangeTimeoutMs { get; set; } = 100;
+    public int Roi3GreenStartupGraceMs { get; set; } = 750;
+    public int LedPhaseOffTimeoutMs { get; set; } = 400;
+    public int Roi1BeforeOffTimeoutMs { get; set; } = 1000;
     public int LedRestoreSettleMs { get; set; } = 200;
     public int LedRestoreTimeoutMs { get; set; } = 600;
 
@@ -87,6 +90,11 @@ public sealed class BellLedColorThresholds
 {
     [JsonObjectCreationHandling(JsonObjectCreationHandling.Populate)]
     public BellLedColorThreshold Roi1Red { get; } = new() { MinHue = 350, MaxHue = 18 };
+
+    public Dictionary<string, BellRoi1LedThreshold> Roi1RedLeds { get; set; } = new();
+
+    [JsonObjectCreationHandling(JsonObjectCreationHandling.Populate)]
+    public BellRoi1WhiteCenterThreshold Roi1WhiteCenter { get; } = new();
 
     [JsonObjectCreationHandling(JsonObjectCreationHandling.Populate)]
     public BellLedColorThreshold Roi2Blue { get; } = new() { MinHue = 185, MaxHue = 230 };

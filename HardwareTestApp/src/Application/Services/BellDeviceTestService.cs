@@ -936,7 +936,7 @@ public class BellDeviceTestService : IBellDeviceTestService
             progress?.Report("[STEP 2.3] LED Test - RS485 led_self_test (0x10) + Camera ROI");
             TestStepResult? ledCommandResult = null;
             TestStepResult ledRoiResult;
-            TestStepResult? ledRestResult = null;
+            TestStepResult? roi1OffResult = null;
             Task<TestStepResult>? ledCommandTask = null;
 
             async Task<long> StartLedSequenceAsync(CancellationToken token)
@@ -971,7 +971,7 @@ public class BellDeviceTestService : IBellDeviceTestService
                 }
 
                 if (ledCommandResult?.IsPassed == true && ledRoiResult.IsPassed)
-                    ledRestResult = await _ledDetectionService.VerifyBellLedRestAsync(roi1, buttonRois, progress, ct)
+                    roi1OffResult = await _ledDetectionService.VerifyBellRoi1OffAsync(roi1, buttonRois, progress, ct)
                         .ConfigureAwait(false);
             }
             catch (Exception ex) when (ex is OperationCanceledException or TimeoutException or InvalidDataException or InvalidOperationException or HardwareException)
@@ -989,16 +989,16 @@ public class BellDeviceTestService : IBellDeviceTestService
                 return results;
             }
 
-            var ledPassed = ledCommandResult?.IsPassed == true && ledRoiResult.IsPassed && ledRestResult?.IsPassed == true;
+            var ledPassed = ledCommandResult?.IsPassed == true && ledRoiResult.IsPassed && roi1OffResult?.IsPassed == true;
             var rs485Status = ledCommandResult is null ? "SKIPPED" : ledCommandResult.IsPassed ? "PASS" : "FAIL";
-            var restStatus = ledRestResult is null ? "SKIPPED" : ledRestResult.IsPassed ? "PASS" : "FAIL";
+            var offStatus = roi1OffResult is null ? "SKIPPED" : roi1OffResult.IsPassed ? "PASS" : "FAIL";
             var ledMessage =
                 $"[ACK][{(ledPassed ? "PASS" : "FAIL")}] LED Test - " +
                 $"RS485={rs485Status}, " +
-                $"Camera ROI={(ledRoiResult.IsPassed ? "PASS" : "FAIL")}, LED Restore={restStatus}\n" +
+                $"Camera ROI={(ledRoiResult.IsPassed ? "PASS" : "FAIL")}, ROI1 Restore={offStatus}\n" +
                 $"  RS485: {ledCommandResult?.Message ?? "Khong gui lenh vi camera chua san sang."}\n" +
                 $"  Camera: {ledRoiResult.Message}" +
-                (ledRestResult is null ? string.Empty : $"\n  LED Restore: {ledRestResult.Message}");
+                (roi1OffResult is null ? string.Empty : $"\n  ROI1 Restore: {roi1OffResult.Message}");
             progress?.Report(ledMessage);
             results.Add(new TestStepResult
             {

@@ -14,6 +14,8 @@ public interface IRoiSettingsService
     /// </param>
     RoiDeviceLayout GetLayout(string deviceType, Size frameSize);
 
+    IReadOnlyList<Rectangle> GetBellRoi1Windows(Rectangle parent);
+
     /// <summary>
     /// Lưu single ROI dạng pixel theo frame size hiện tại. Service tự convert sang tỉ lệ.
     /// </summary>

@@ -335,7 +335,8 @@ public class BellRS485Service : IDisposable
             "WiFi Link Test",
             "wifi_link",
             progress,
-            ct).ConfigureAwait(false);
+            ct,
+            requireReport: true).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -563,7 +564,7 @@ public class BellRS485Service : IDisposable
         IProgress<string>? progress,
         Func<Gl302ATestReport, string?>? validateReport = null)
     {
-        var report = TryParseSingleTestReport(payload, requireCompletePayload: validateReport is not null);
+        var report = TryParseSingleTestReport(payload, requireCompletePayload: requireReport || validateReport is not null);
         if (report is null)
         {
             var message = requireReport

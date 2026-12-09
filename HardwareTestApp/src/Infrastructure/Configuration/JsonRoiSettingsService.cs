@@ -1,6 +1,7 @@
 using System.Drawing;
 using System.Text.Json;
 using FCT.G6T.Application.Interfaces;
+using FCT.G6T.Domain.Models;
 
 namespace FCT.G6T.Infrastructure.Configuration;
 
@@ -76,6 +77,19 @@ public sealed class JsonRoiSettingsService : IRoiSettingsService
             var current = roiSet.Rois.FirstOrDefault();
             roiSet.Rois = [ToSettings(roi, targetSize, current?.Name ?? "ROI", current?.ExpectedColor ?? string.Empty)];
             SaveSettings(settings);
+        }
+    }
+
+    public IReadOnlyList<Rectangle> GetBellRoi1Windows(Rectangle parent)
+    {
+        lock (_syncRoot)
+        {
+            var regions = LoadSettings().BellRoi1Regions;
+            var names = Enumerable.Range(0, BellRoi1Layout.LED_COUNT).Select(BellRoi1Layout.GetName);
+            if (regions is null || regions.Any(entry => !names.Contains(entry.Key) || !entry.Value.IsValid))
+                throw new InvalidDataException("BellRoi1Regions: dung ten ROI1.1 den ROI1.6 va toa do tuong doi nam trong ROI1.");
+
+            return BellRoi1Layout.GetWindows(parent, regions);
         }
     }
 

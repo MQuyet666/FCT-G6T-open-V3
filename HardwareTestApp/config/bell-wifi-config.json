@@ -32,13 +32,19 @@
       "ledDetectTimeoutMs": "Thời gian tối đa (ms) để cả hai camera xác nhận LED, tính từ lúc gửi led_self_test.",
       "ledDetectPollDelayMs": "Khoảng cách tối thiểu (ms) giữa các lần xét ba pha đầu của Camera 1. Đặt 0 để xét từng khung hình mới.",
       "roi3OrangeTimeoutMs": "Thời gian tối đa (ms) để phát hiện ROI3 cam sau khi ROI3 xanh lá đạt. Hết thời gian mà cam chưa đạt thì dừng dò và báo FAIL.",
-      "ledRestoreSettleMs": "Thời gian chờ (ms) sau ACK của LED Self Test trước khi kiểm tra các màu phải tắt ở trạng thái nghỉ.",
-      "ledRestoreTimeoutMs": "Thời gian tối đa (ms) để xác nhận ROI1 đỏ, ROI2 đỏ và ROI3 cam tắt trong ba khung liên tiếp của mỗi camera."
+      "roi3GreenStartupGraceMs": "Bắt đầu chuyển tiếp ngay khi gửi lệnh và vẫn chấm ROI2 Blue. Green phải OFF hai khung Camera 1 liên tiếp trong thời hạn này. Đặt 0 để tắt khoảng chuyển tiếp.",
+      "ledPhaseOffTimeoutMs": "Thời gian tối đa (ms) để kiểm tra pha trước OFF hai khung liên tiếp trong lúc Camera 1 còn chấm chuỗi. Sau khi Orange đạt, chuyển sang chấm ROI1 trên Camera 2.",
+      "roi1BeforeOffTimeoutMs": "Thời gian tối đa (ms) để xác nhận cả sáu ô ROI1 OFF trong ba khung Camera 2 liên tiếp trước lệnh.",
+      "ledRestoreSettleMs": "Thời gian chờ (ms) từ ACK của LED Self Test trước khi kiểm tra ROI1 OFF.",
+      "ledRestoreTimeoutMs": "Thời gian tối đa (ms) để xác nhận cả sáu ô ROI1 OFF trong ba khung Camera 2 liên tiếp sau thời gian chờ."
     },
     "g6tCommandAckTimeoutMs": 5000,
     "ledDetectTimeoutMs": 3000,
     "ledDetectPollDelayMs": 40,
-    "roi3OrangeTimeoutMs": 100,
+    "roi3OrangeTimeoutMs": 750,
+    "roi3GreenStartupGraceMs": 750,
+    "ledPhaseOffTimeoutMs": 400,
+    "roi1BeforeOffTimeoutMs": 1000,
     "ledRestoreSettleMs": 200,
     "ledRestoreTimeoutMs": 600,
     "ntcMinTemperatureC": 15,
@@ -54,11 +60,16 @@
       "minHue": "Góc bắt đầu của dải màu, tính bằng độ (0–360).",
       "maxHue": "Góc kết thúc của dải màu, tính bằng độ (0–360). Nếu minHue lớn hơn maxHue, dải màu đi qua mốc 360°/0°.",
       "minSaturation": "Độ bão hòa tối thiểu (0–1). Giá trị thấp hơn chấp nhận màu nhạt hơn.",
-      "minValue": "Độ sáng tối thiểu (0–1), tính theo kênh RGB sáng nhất. Giá trị thấp hơn chấp nhận điểm ảnh tối hơn."
+      "minValue": "Độ sáng tối thiểu (0–1), tính theo kênh RGB sáng nhất. Giá trị thấp hơn chấp nhận điểm ảnh tối hơn.",
+      "roi1RedLeds": "Ngưỡng theo từng ô ROI1.1–ROI1.6. Có thể thêm minHue, maxHue, minSaturation và minValue để ghi đè roi1Red tại từng ô.",
+      "minOnMatchRatio": "Tỷ lệ điểm đỏ trực tiếp tối thiểu (0–1) để chấm ô sáng theo nhánh đỏ.",
+      "minRedCenterContrast": "Ngưỡng tín hiệu đỏ ở tâm (0–1) cho từng ô ROI1: tâm phải tăng ít nhất mức này so với lúc tắt và nổi hơn cả hai bên, trên ảnh hiện tại và trên mức tăng so với lúc tắt. Mặc định 0,10.",
+      "maxOffMatchRatio": "Tỷ lệ điểm đỏ trực tiếp tối đa (0–1) để chấm ô tắt. Phải thấp hơn minOnMatchRatio.",
+      "roi1WhiteCenter": "Ngưỡng nhận diện tâm trắng (0–1). minValue là mức sáng tại tâm; minIncrease là mức tăng so với lúc tắt; minContrast là chênh lệch tối thiểu giữa tâm và mỗi bên, tính cả mức tăng so với lúc tắt khi chấm ON."
     },
     "roi1Red": {
       "_comment": {
-        "roi": "Camera 2, ROI1 đỏ. Kiểm tra độc lập trong cùng lượt LED.",
+        "roi": "Ngưỡng màu đỏ mặc định cho sáu ô ROI1 trên Camera 2.",
         "minHue": "Bắt đầu ở 350°. Dải đỏ đi qua mốc 360°/0°.",
         "maxHue": "Kết thúc ở 18°. App chấp nhận Hue từ 350° đến 360° hoặc từ 0° đến 18°.",
         "minSaturation": "Độ bão hòa tối thiểu 0,40. Điểm trắng hoặc đỏ quá nhạt có thể bị loại.",
@@ -68,6 +79,19 @@
       "maxHue": 18,
       "minSaturation": 0.40,
       "minValue": 0.60
+    },
+    "roi1RedLeds": {
+      "ROI1.1": { "minOnMatchRatio": 0.10, "maxOffMatchRatio": 0.05 },
+      "ROI1.2": { "minOnMatchRatio": 0.10, "maxOffMatchRatio": 0.05 },
+      "ROI1.3": { "minOnMatchRatio": 0.10, "maxOffMatchRatio": 0.05 },
+      "ROI1.4": { "minOnMatchRatio": 0.10, "maxOffMatchRatio": 0.05 },
+      "ROI1.5": { "minOnMatchRatio": 0.10, "maxOffMatchRatio": 0.05 },
+      "ROI1.6": { "minOnMatchRatio": 0.10, "maxOffMatchRatio": 0.05 }
+    },
+    "roi1WhiteCenter": {
+      "minValue": 0.60,
+      "minIncrease": 0.18,
+      "minContrast": 0.10
     },
     "roi2Blue": {
       "_comment": "Camera 1, pha 1/4. ROI2 xanh dương.",

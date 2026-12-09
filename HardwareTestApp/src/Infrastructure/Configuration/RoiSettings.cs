@@ -1,3 +1,6 @@
+using FCT.G6T.Domain.Models;
+using System.Text.Json.Serialization;
+
 namespace FCT.G6T.Infrastructure.Configuration;
 
 public sealed class RoiSettings
@@ -5,6 +8,9 @@ public sealed class RoiSettings
     public Dictionary<string, RoiDeviceSettings> Devices { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
     public Dictionary<string, RoiSetSettings> RoiSets { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    [JsonInclude]
+    internal Dictionary<string, BellRoi1Layout.Region> BellRoi1Regions { get; set; } = new();
 
     /// <summary>
     /// Kích thước frame tham chiếu (pixel) khi ROI được lưu ở dạng pixel (format cũ).

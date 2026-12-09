@@ -11,11 +11,22 @@ namespace FCT.G6T.Infrastructure.Camera;
 
 public sealed class LedDetectionService : ILedDetectionService
 {
+    private const int ROI1_SAMPLE_STEP = 2;
+    private const int BELL_MIN_MATCHES = 3;
+    private const int STARTUP_GREEN_OFF_FRAMES = 2;
+    private const int ROI1_OFF_FRAMES = 3;
+    private const string BELL_ROI1_GEOMETRY_ERROR =
+        "ROI1 Camera 2: can 6 o du lon, theo thu tu trai sang phai va khong chong nhau.";
     private readonly ICameraPreviewAppService _cameraPreview;
     private readonly IBellDualCameraService? _bellDualCameraService;
     private readonly ILedColorThresholdProvider _thresholdProvider;
     private readonly BellLedColorThresholds _bellLedColorThresholds;
+    private readonly IRoiSettingsService? _roiSettings;
+    private readonly BellRoi1Profile[] _roi1Profiles;
     private readonly TimeSpan _roi3OrangeTimeout;
+    private readonly TimeSpan _roi3GreenStartupGrace;
+    private readonly TimeSpan _ledPhaseOffTimeout;
+    private readonly TimeSpan _roi1BeforeOffTimeout;
     private readonly TimeSpan _ledRestoreSettle;
     private readonly TimeSpan _ledRestoreTimeout;
     private readonly ILogger<LedDetectionService> _logger;
@@ -25,18 +36,27 @@ public sealed class LedDetectionService : ILedDetectionService
         IBellDualCameraService? bellDualCameraService,
         ILedColorThresholdProvider thresholdProvider,
         ILogger<LedDetectionService> logger,
-        BellWifiConfig? bellWifiConfig = null)
+        BellWifiConfig? bellWifiConfig = null,
+        IRoiSettingsService? roiSettings = null)
     {
         _cameraPreview = cameraPreview;
         _bellDualCameraService = bellDualCameraService;
         _thresholdProvider = thresholdProvider;
+        _roiSettings = roiSettings;
         _bellLedColorThresholds = bellWifiConfig?.LedColorThresholds ?? new BellLedColorThresholds();
         var testSettings = bellWifiConfig?.TestSettings ?? new BellTestSettings();
         if (testSettings.Roi3OrangeTimeoutMs <= 0)
             throw new InvalidDataException("testSettings.roi3OrangeTimeoutMs phai > 0.");
-        if (testSettings.LedRestoreSettleMs < 0 || testSettings.LedRestoreTimeoutMs <= 0)
-            throw new InvalidDataException("testSettings.ledRestoreSettleMs phai >= 0 va ledRestoreTimeoutMs phai > 0.");
+        if (testSettings.Roi3GreenStartupGraceMs < 0)
+            throw new InvalidDataException("testSettings.roi3GreenStartupGraceMs phai >= 0.");
+        if (testSettings.LedPhaseOffTimeoutMs <= 0)
+            throw new InvalidDataException("testSettings.ledPhaseOffTimeoutMs phai > 0.");
+        if (testSettings.Roi1BeforeOffTimeoutMs <= 0 || testSettings.LedRestoreTimeoutMs <= 0 || testSettings.LedRestoreSettleMs < 0)
+            throw new InvalidDataException("testSettings: can roi1BeforeOffTimeoutMs > 0, ledRestoreTimeoutMs > 0 va ledRestoreSettleMs >= 0.");
         _roi3OrangeTimeout = TimeSpan.FromMilliseconds(testSettings.Roi3OrangeTimeoutMs);
+        _roi3GreenStartupGrace = TimeSpan.FromMilliseconds(testSettings.Roi3GreenStartupGraceMs);
+        _ledPhaseOffTimeout = TimeSpan.FromMilliseconds(testSettings.LedPhaseOffTimeoutMs);
+        _roi1BeforeOffTimeout = TimeSpan.FromMilliseconds(testSettings.Roi1BeforeOffTimeoutMs);
         _ledRestoreSettle = TimeSpan.FromMilliseconds(testSettings.LedRestoreSettleMs);
         _ledRestoreTimeout = TimeSpan.FromMilliseconds(testSettings.LedRestoreTimeoutMs);
         ValidateBellLedColorThreshold(_bellLedColorThresholds.Roi1Red, "ledColorThresholds.roi1Red");
@@ -44,13 +64,18 @@ public sealed class LedDetectionService : ILedDetectionService
         ValidateBellLedColorThreshold(_bellLedColorThresholds.Roi2Red, "ledColorThresholds.roi2Red");
         ValidateBellLedColorThreshold(_bellLedColorThresholds.Roi3Green, "ledColorThresholds.roi3Green");
         ValidateBellLedColorThreshold(_bellLedColorThresholds.Roi3Orange, "ledColorThresholds.roi3Orange");
+        var whiteCenter = _bellLedColorThresholds.Roi1WhiteCenter;
+        if (!(whiteCenter.MinValue is > 0 and <= 1 && whiteCenter.MinIncrease is > 0 and <= 1 &&
+            whiteCenter.MinContrast is > 0 and <= 1))
+            throw new InvalidDataException("ledColorThresholds.roi1WhiteCenter: minValue, minIncrease va minContrast phai > 0 va <= 1.");
+        _roi1Profiles = CreateRoi1Profiles(_bellLedColorThresholds);
         _logger = logger;
     }
 
     public bool IsBellPreviewRoiDetected(Bitmap frame, Rectangle roi, int roiNumber)
     {
         var boundedRoi = Rectangle.Intersect(new Rectangle(Point.Empty, frame.Size), roi);
-        if (boundedRoi.IsEmpty)
+        if (boundedRoi.Width <= 0 || boundedRoi.Height <= 0)
             return false;
 
         bool IsDetected(int roiIndex, LedColorFlags color)
@@ -61,11 +86,22 @@ public sealed class LedDetectionService : ILedDetectionService
 
         return roiNumber switch
         {
-            1 => IsDetected(0, LedColorFlags.Red),
+            1 => IsBellRoi1PreviewDetected(frame, boundedRoi),
             2 => IsDetected(1, LedColorFlags.Blue) || IsDetected(1, LedColorFlags.Red),
             3 => IsDetected(2, LedColorFlags.Green) || IsDetected(2, LedColorFlags.Orange),
             _ => throw new ArgumentOutOfRangeException(nameof(roiNumber)),
         };
+    }
+
+    private bool IsBellRoi1PreviewDetected(Bitmap frame, Rectangle roi)
+    {
+        var windows = GetBellRoi1Windows(roi);
+        if (!CanMeasureBellRoi1(windows))
+            return false;
+
+        var matches = new BellRoi1Match[windows.Count];
+        MeasureBellRoi1(frame.GetPixel, windows, GetBellRoi1Centers(roi, windows), matches);
+        return matches.All(match => match.Passed);
     }
 
     public Task<TestStepResult> DetectSmokeLedColorsAsync(
@@ -574,7 +610,15 @@ public sealed class LedDetectionService : ILedDetectionService
     }
 
     private readonly record struct BellLedFrame(int Camera, long CaptureTimestamp, CameraFrame Image);
-    private readonly record struct BellOrangeCapture(CameraFrame Image, CameraFrame Baseline, Rectangle Roi, BellColorMatch Match);
+    private readonly record struct BellOrangeCapture(CameraFrame Image, Rectangle Roi, BellColorMatch Match);
+
+    private sealed class BellPhaseOffCheck(TimeSpan start, TimeSpan deadline)
+    {
+        public TimeSpan Start { get; } = start;
+        public TimeSpan Deadline { get; } = deadline;
+        public int ConsecutiveOffFrames { get; set; }
+        public bool Complete => ConsecutiveOffFrames >= 2;
+    }
 
     private async Task<TestStepResult> DetectBellLedFramesAsync(
         ChannelReader<BellLedFrame> frames,
@@ -598,41 +642,61 @@ public sealed class LedDetectionService : ILedDetectionService
             (2, LedColorFlags.Orange),
         };
         var orangeStepIndex = sequence.Length - 1;
-        var roi1Red = (RoiIndex: 0, Color: LedColorFlags.Red);
-        var bestMatches = new Dictionary<LedColorFlags, BellColorMatch>[] { new(), new(), new() };
+        const int greenStepIndex = 2;
+        var bestMatches = new Dictionary<LedColorFlags, BellColorMatch>[] { new(), new() };
+        var bestRoi1Count = -1;
+        var bestRoi1Pixels = -1;
+        var bestRoi1Summary = "NotChecked";
 
-        var baselines = new CameraFrame?[2];
-        using (var baselineCts = CancellationTokenSource.CreateLinkedTokenSource(ct))
+        var cameraSizes = new Size?[2];
+        BellLedFrame? idleCamera2 = null;
+        var roi1Matches = new BellRoi1Match[BellRoi1Layout.LED_COUNT];
+        using (var frameSizeCts = CancellationTokenSource.CreateLinkedTokenSource(ct))
         {
-            baselineCts.CancelAfter(timeout);
+            frameSizeCts.CancelAfter(timeout);
             try
             {
-                while (baselines[0] is null || baselines[1] is null)
+                while (cameraSizes[0] is null || cameraSizes[1] is null)
                 {
-                    var frame = await frames.ReadAsync(baselineCts.Token).ConfigureAwait(false);
-                    if (baselines[frame.Camera] is null)
+                    var frame = await frames.ReadAsync(frameSizeCts.Token).ConfigureAwait(false);
+                    frameSizeCts.Token.ThrowIfCancellationRequested();
+                    if (cameraSizes[frame.Camera] is null)
                     {
                         ValidateBellFrame(frame);
-                        baselines[frame.Camera] = frame.Image;
+                        cameraSizes[frame.Camera] = FrameSize(frame.Image);
                     }
+
+                    if (frame.Camera == 1 &&
+                        (idleCamera2 is null || frame.CaptureTimestamp > idleCamera2.Value.CaptureTimestamp))
+                        idleCamera2 = frame;
                 }
             }
-            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested && frameSizeCts.IsCancellationRequested)
             {
-                return Fail("Timeout cho anh nen moi tu ca hai camera.");
+                return Fail("Timeout cho khung hinh tu ca hai camera truoc lenh.");
             }
         }
-        var baselineCamera1 = baselines[0]!;
-        var baselineCamera2 = baselines[1]!;
-        var rois = ResolveBellRois(FrameSize(baselineCamera1), FrameSize(baselineCamera2), roi, bellRois);
-        if (rois.Any(area => area.Width <= 0 || area.Height <= 0))
-        {
-            return Fail("ROI nam ngoai anh nen. ROI1 dung Camera2, ROI2/ROI3 dung Camera1.");
-        }
 
-        progress?.Report($"[INFO] {stepName}: da chup anh nen cua ca hai camera.");
-        progress?.Report($"[INFO] {stepName}: ROI1 Red {FormatBellLedColorThreshold(_bellLedColorThresholds.Roi1Red)}, " +
-            $"ROI2 Blue {FormatBellLedColorThreshold(_bellLedColorThresholds.Roi2Blue)}, " +
+        var rois = ResolveBellRois(cameraSizes[0]!.Value, cameraSizes[1]!.Value, roi, bellRois);
+        if (rois.Any(area => area.Width <= 0 || area.Height <= 0))
+            return Fail("ROI nam ngoai khung hinh. ROI1 dung Camera2, ROI2/ROI3 dung Camera1.");
+
+        var ledWindows = GetBellRoi1Windows(rois[0]);
+        if (!CanMeasureBellRoi1(ledWindows))
+            return Fail(BELL_ROI1_GEOMETRY_ERROR);
+
+        var roi1Source = bellRois is { Count: >= 3 } ? bellRois[0] : roi;
+        var beforeOff = await WaitForBellRoi1OffAsync(frames, framesLost, roi1Source, _roi1BeforeOffTimeout, ct,
+            idleCamera2, cameraSizes[1]).ConfigureAwait(false);
+        if (beforeOff.OffFrame is not { } offFrame)
+            return Fail($"ROI1 OFF truoc lenh: {beforeOff.Detail}");
+
+        var ledCenters = GetBellRoi1Centers(rois[0], ledWindows);
+        var centerBaseline = ledCenters.Select(center => ReadBellRoi1Signals(
+            (x, y) => ReadBgrPixel(offFrame, x, y), center)).ToArray();
+        progress?.Report($"[INFO] {stepName}: ROI1 OFF truoc lenh. {beforeOff.Detail}");
+        progress?.Report($"[INFO] {stepName}: da nhan khung hinh cua ca hai camera.");
+        progress?.Report($"[INFO] {stepName}: ROI2 Blue {FormatBellLedColorThreshold(_bellLedColorThresholds.Roi2Blue)}, " +
             $"ROI2 Red {FormatBellLedColorThreshold(_bellLedColorThresholds.Roi2Red)}, " +
             $"ROI3 Green {FormatBellLedColorThreshold(_bellLedColorThresholds.Roi3Green)}, " +
             $"ROI3 Orange {FormatBellLedColorThreshold(_bellLedColorThresholds.Roi3Orange)}.");
@@ -640,23 +704,52 @@ public sealed class LedDetectionService : ILedDetectionService
         var startTimestamp = startSequence is null
             ? Stopwatch.GetTimestamp()
             : await startSequence(ct).ConfigureAwait(false);
+        var greenOffPending = _roi3GreenStartupGrace > TimeSpan.Zero;
+        var startupGreenOffFrames = 0;
 
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         using var orangeTimeoutCts = CancellationTokenSource.CreateLinkedTokenSource(timeoutCts.Token);
+        using var startupGreenCts = CancellationTokenSource.CreateLinkedTokenSource(timeoutCts.Token);
         var remaining = timeout - Stopwatch.GetElapsedTime(startTimestamp);
         timeoutCts.CancelAfter(remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero);
+        if (greenOffPending)
+        {
+            var startupRemaining = _roi3GreenStartupGrace - Stopwatch.GetElapsedTime(startTimestamp);
+            startupGreenCts.CancelAfter(startupRemaining > TimeSpan.Zero ? startupRemaining : TimeSpan.Zero);
+        }
         var stepIndex = 0;
-        var waitForColorToClear = false;
+        var previousWasOff = false;
         var lastFrameTimestamp = new long[2];
+        var camera1Matches = new BellColorMatch[sequence.Length];
         var nextPollAt = TimeSpan.Zero;
         var orangeDeadline = TimeSpan.MaxValue;
-        var roi1RedPassed = false;
+        long? orangeOnTimestamp = null;
         string? ledStillOn = null;
-        progress?.Report($"[INFO] {stepName}: Timeout chung {timeout.TotalMilliseconds:0}ms, nghi {pollDelay.TotalMilliseconds:0}ms cho ba pha dau Camera 1. ROI1 Red Camera 2 duoc kiem tra doc lap trong cung luot.");
+        var offChecks = new BellPhaseOffCheck?[sequence.Length];
+        const int CAMERA2_HANDOFF_FRAMES = 3;
+        var camera2Handoff = new Queue<BellLedFrame>(CAMERA2_HANDOFF_FRAMES);
+        progress?.Report($"[INFO] {stepName}: Timeout chung {timeout.TotalMilliseconds:0}ms, nghi {pollDelay.TotalMilliseconds:0}ms cho ba pha dau Camera 1. Chi cham ROI1 Red tren khung Camera 2 chup sau khi ROI3 Orange dat.");
+        progress?.Report($"[INFO] {stepName}: Trong chuoi Camera 1, hai pha lien nhau co the sang chong; " +
+            $"kiem tra LED pha truoc OFF 2 khung lien tiep trong {_ledPhaseOffTimeout.TotalMilliseconds:0}ms.");
+        if (greenOffPending)
+            progress?.Report($"[INFO] {stepName}: Bat dau chuyen tiep ROI3 Green tu luc TX; van cham ROI2 Blue, " +
+                $"can OFF {STARTUP_GREEN_OFF_FRAMES} khung lien tiep trong {_roi3GreenStartupGrace.TotalMilliseconds:0}ms sau TX.");
 
         while (!timeoutCts.IsCancellationRequested)
         {
-            var frameToken = stepIndex == orangeStepIndex ? orangeTimeoutCts.Token : timeoutCts.Token;
+            var stageToken = greenOffPending ? startupGreenCts.Token
+                : stepIndex == orangeStepIndex ? orangeTimeoutCts.Token
+                : timeoutCts.Token;
+            var firstPendingOff = orangeOnTimestamp is null ? FindFirstPendingOff() : -1;
+            using var offReadCts = firstPendingOff >= 0 ? CancellationTokenSource.CreateLinkedTokenSource(stageToken) : null;
+            if (offReadCts is not null)
+            {
+                var offRemaining = offChecks[firstPendingOff]!.Deadline - Stopwatch.GetElapsedTime(startTimestamp);
+                if (offRemaining <= TimeSpan.Zero)
+                    return OffTimeout(firstPendingOff);
+                offReadCts.CancelAfter(offRemaining);
+            }
+            var frameToken = offReadCts?.Token ?? stageToken;
             BellLedFrame frame;
             try
             {
@@ -664,159 +757,166 @@ public sealed class LedDetectionService : ILedDetectionService
             }
             catch (OperationCanceledException) when (frameToken.IsCancellationRequested)
             {
+                if (offReadCts is not null && !stageToken.IsCancellationRequested)
+                    return OffTimeout(firstPendingOff);
                 break;
             }
 
             var image = frame.Image;
-            if (frame.CaptureTimestamp < startTimestamp || frame.CaptureTimestamp <= lastFrameTimestamp[frame.Camera])
+            if (frame.CaptureTimestamp < startTimestamp)
+                continue;
+            if (frame.CaptureTimestamp <= lastFrameTimestamp[frame.Camera])
                 continue;
             lastFrameTimestamp[frame.Camera] = frame.CaptureTimestamp;
             var elapsed = Stopwatch.GetElapsedTime(startTimestamp, frame.CaptureTimestamp);
             if (frameToken.IsCancellationRequested)
+            {
+                if (offReadCts is not null && !stageToken.IsCancellationRequested)
+                    return OffTimeout(firstPendingOff);
                 break;
+            }
             if (frame.Camera == 0 && stepIndex == orangeStepIndex && elapsed >= orangeDeadline)
                 break;
             if (elapsed >= timeout)
                 continue;
 
-            ValidateBellFrame(frame);
-            var baseline = frame.Camera == 0 ? baselineCamera1 : baselineCamera2;
-            if (FrameSize(image) != FrameSize(baseline))
-                return Fail($"Kich thuoc anh Camera {frame.Camera + 1} da thay doi sau khi chup anh nen.");
-            BellColorMatch MeasureFrame((int RoiIndex, LedColorFlags Color) step) =>
-                MeasureBellRoiColor(image, rois[step.RoiIndex], step, baseline, elapsed);
-
-            (BellColorMatch Blue, BellColorMatch Red, BellColorMatch Green, BellColorMatch Orange)? camera1Matches = null;
-            if (frame.Camera == 0 && camera1FrameLog is not null)
-            {
-                var blue = MeasureFrame(sequence[0]);
-                var red = MeasureFrame(sequence[1]);
-                var green = MeasureFrame(sequence[2]);
-                var orange = MeasureFrame(sequence[3]);
-                camera1Matches = (blue, red, green, orange);
-                var phase = stepIndex < sequence.Length
-                    ? $"buoc {stepIndex + 1}/{sequence.Length} {FormatColorName(sequence[stepIndex].Color)}"
-                    : "da du 4 pha";
-                if (stepIndex == orangeStepIndex)
-                    phase += $" (han t={Math.Min(orangeDeadline.TotalMilliseconds, timeout.TotalMilliseconds):0.0}ms)";
-                var frameLabel = $"Camera 1 t={elapsed.TotalMilliseconds:0.0}ms, {phase}.";
-                camera1FrameLog.Add($"[ROI2-FRAME] {frameLabel} Blue={FormatCount(blue)}; Red={FormatCount(red)}.");
-                camera1FrameLog.Add($"[ROI3-FRAME] {frameLabel} Green={FormatCount(green)}; Orange={FormatCount(orange)}.");
-            }
-
-            BellColorMatch Measure((int RoiIndex, LedColorFlags Color) step)
-            {
-                if (camera1Matches is not { } matches)
-                    return MeasureFrame(step);
-
-                return step switch
-                {
-                    (1, LedColorFlags.Blue) => matches.Blue,
-                    (1, LedColorFlags.Red) => matches.Red,
-                    (2, LedColorFlags.Green) => matches.Green,
-                    (2, LedColorFlags.Orange) => matches.Orange,
-                    _ => MeasureFrame(step),
-                };
-            }
-
             if (frame.Camera == 1)
             {
-                if (!roi1RedPassed)
+                if (orangeOnTimestamp is { } orangeAt)
                 {
-                    var red = Measure(roi1Red);
-                    RememberBest(roi1Red, red);
-                    roi1RedPassed = red.Matched >= red.Required;
-                    if (roi1RedPassed)
-                    {
-                        progress?.Report($"[INFO] {stepName}: Camera 2 dat ROI1 Red, {FormatMatch(red)}.");
-                        progress?.Report("[ROI1][PASS]");
-                    }
+                    if (frame.CaptureTimestamp > orangeAt && ObserveRoi1(frame))
+                        return Pass();
                 }
+                else
+                {
+                    // Keep recent frames for callbacks that arrive before the Orange frame.
+                    if (camera2Handoff.Count == CAMERA2_HANDOFF_FRAMES)
+                        camera2Handoff.Dequeue();
+                    camera2Handoff.Enqueue(frame);
+                }
+                continue;
             }
-            else if (stepIndex < sequence.Length && (stepIndex == orangeStepIndex || elapsed >= nextPollAt))
+
+            if (orangeOnTimestamp is not null)
+                continue;
+
+            ValidateBellFrame(frame);
+            if (FrameSize(image) != cameraSizes[frame.Camera])
+                return Fail($"Kich thuoc anh Camera {frame.Camera + 1} da thay doi trong luot test.");
+
+            for (var colorIndex = 0; colorIndex < sequence.Length; colorIndex++)
             {
-                var current = sequence[stepIndex];
-                var match = Measure(current);
-                nextPollAt = elapsed + pollDelay;
-                RememberBest(current, match);
-                if (match.Matched < match.Required)
-                    waitForColorToClear = false;
-                else if (!waitForColorToClear)
+                var color = sequence[colorIndex];
+                var (matched, sampled, required) = CountBellRoiColorMatches(
+                    (x, y) => ReadBgrPixel(image, x, y), rois[color.RoiIndex], color);
+                camera1Matches[colorIndex] = new BellColorMatch(matched, sampled, required, elapsed);
+                if (!ObserveOff(colorIndex, elapsed, matched >= required))
+                    return OffTimeout(colorIndex);
+            }
+
+            var current = sequence[stepIndex];
+            var phase = $"buoc {stepIndex + 1}/{sequence.Length} {FormatColorName(current.Color)}";
+            if (stepIndex == orangeStepIndex)
+                phase += $" (han t={Math.Min(orangeDeadline.TotalMilliseconds, timeout.TotalMilliseconds):0.0}ms)";
+            if (camera1FrameLog is not null)
+            {
+                var frameLabel = $"Camera 1 t={elapsed.TotalMilliseconds:0.0}ms, {phase}.";
+                camera1FrameLog.Add($"[ROI2-FRAME] {frameLabel} Blue={FormatCount(camera1Matches[0])}; Red={FormatCount(camera1Matches[1])}.");
+                camera1FrameLog.Add($"[ROI3-FRAME] {frameLabel} Green={FormatCount(camera1Matches[2])}; Orange={FormatCount(camera1Matches[3])}.");
+            }
+
+            if (greenOffPending)
+            {
+                var green = camera1Matches[greenStepIndex];
+                if (elapsed >= _roi3GreenStartupGrace)
+                    return GreenStartupTimeout();
+                startupGreenOffFrames = green.Matched < green.Required ? startupGreenOffFrames + 1 : 0;
+                if (startupGreenOffFrames >= STARTUP_GREEN_OFF_FRAMES)
                 {
-                    (int RoiIndex, LedColorFlags Color)? mustBeOff = current switch
-                    {
-                        (1, LedColorFlags.Red) => (1, LedColorFlags.Blue),
-                        (2, LedColorFlags.Orange) => (2, LedColorFlags.Green),
-                        _ => null,
-                    };
-                    if (mustBeOff is { } previous)
-                    {
-                        var (matched, sampled, required) = CountBellRoiColorMatches(
-                            (x, y) => ReadBgrPixel(image, x, y), rois[previous.RoiIndex], previous);
-                        var previousColor = $"ROI{previous.RoiIndex + 1} {FormatColorName(previous.Color)}";
-                        if (matched >= required)
-                        {
-                            ledStillOn = $"{previousColor} van sang khi {FormatColorName(current.Color)} dat nguong " +
-                                $"({matched}/{sampled}, required {required})";
-                            continue;
-                        }
-
-                        progress?.Report($"[INFO] {stepName}: {previousColor} OFF trong pha {FormatColorName(current.Color)}, " +
-                            $"{matched}/{sampled}, required {required}, t={elapsed.TotalMilliseconds:0.0}ms.");
-                    }
-
-                    ledStillOn = null;
-                    progress?.Report($"[INFO] {stepName}: Camera 1 dat buoc {stepIndex + 1}/{sequence.Length} " +
-                        $"ROI{current.RoiIndex + 1} {FormatColorName(current.Color)}, {FormatMatch(match)}.");
-                    if (current == (1, LedColorFlags.Red))
-                        progress?.Report("[ROI2][PASS]");
-                    else if (current == (2, LedColorFlags.Orange))
-                    {
-                        rememberOrangeCapture(new BellOrangeCapture(image, baseline, rois[current.RoiIndex], match));
-                        progress?.Report("[ROI3][PASS]");
-                    }
-                    stepIndex++;
-                    if (stepIndex == orangeStepIndex)
-                    {
-                        orangeDeadline = elapsed + _roi3OrangeTimeout;
-                        var effectiveDeadline = orangeDeadline < timeout ? orangeDeadline : timeout;
-                        var orangeRemaining = effectiveDeadline - Stopwatch.GetElapsedTime(startTimestamp);
-                        if (orangeRemaining > TimeSpan.Zero)
-                            orangeTimeoutCts.CancelAfter(orangeRemaining);
-                        else
-                            orangeTimeoutCts.Cancel();
-
-                        progress?.Report($"[INFO] {stepName}: Cham ROI3 Orange ngay sau ROI3 Green, " +
-                            $"timeout rieng {_roi3OrangeTimeout.TotalMilliseconds:0}ms, han t={effectiveDeadline.TotalMilliseconds:0.0}ms.");
-                    }
-                    if (stepIndex < sequence.Length)
-                    {
-                        var next = sequence[stepIndex];
-                        var nextMatch = Measure(next);
-                        waitForColorToClear = nextMatch.Matched >= nextMatch.Required;
-                        if (waitForColorToClear)
-                        {
-                            progress?.Report($"[INFO] {stepName}: ROI{next.RoiIndex + 1} {FormatColorName(next.Color)} " +
-                                "da co trong khung hinh truoc, cho mau tat va xuat hien lai.");
-                        }
-                    }
+                    greenOffPending = false;
+                    progress?.Report($"[INFO] {stepName}: ROI3 Green tu trang thai nghi da OFF " +
+                        $"{STARTUP_GREEN_OFF_FRAMES} khung lien tiep, {FormatMatch(green)}.");
                 }
             }
 
-            if (stepIndex == sequence.Length && roi1RedPassed)
-                break;
+            var previousMatch = stepIndex > 0 ? camera1Matches[stepIndex - 1] : default;
+            var previousOn = stepIndex > 0 && previousMatch.Matched >= previousMatch.Required;
+            if (stepIndex > 0 && !previousOn)
+                previousWasOff = true;
+
+            var currentMatch = camera1Matches[stepIndex];
+            var currentOn = currentMatch.Matched >= currentMatch.Required;
+            for (var colorIndex = 0; colorIndex < sequence.Length; colorIndex++)
+            {
+                var color = sequence[colorIndex];
+                var match = camera1Matches[colorIndex];
+                var leavingPreviousPhase = colorIndex == stepIndex - 1 && !previousWasOff;
+                var lingeringIdleGreen = colorIndex == greenStepIndex && greenOffPending;
+                var adjacentOverlap = colorIndex == stepIndex - 2 && !currentOn &&
+                    offChecks[colorIndex] is { Complete: false };
+                if (match.Matched >= match.Required && colorIndex != stepIndex &&
+                    !leavingPreviousPhase && !lingeringIdleGreen && !adjacentOverlap)
+                    return Fail($"Camera 1 {phase}: ROI{color.RoiIndex + 1} {FormatColorName(color.Color)} " +
+                        $"sang sai pha ({FormatMatch(match)}).");
+            }
+
+            ledStillOn = previousOn
+                ? $"{PhaseColor(stepIndex - 1)} van sang ({FormatCount(previousMatch)}) khi {phase}"
+                : null;
+            if (stepIndex == greenStepIndex && greenOffPending)
+                continue;
+            if (stepIndex != orangeStepIndex && elapsed < nextPollAt)
+                continue;
+
+            nextPollAt = elapsed + pollDelay;
+            RememberBest(current, currentMatch);
+            if (!currentOn)
+                continue;
+
+            if (stepIndex > 0 && stepIndex < orangeStepIndex)
+            {
+                StartOffCheck(stepIndex - 1, elapsed);
+                ObserveOff(stepIndex - 1, elapsed, previousOn);
+            }
+
+            ledStillOn = null;
+            previousWasOff = false;
+            progress?.Report($"[INFO] {stepName}: Camera 1 dat buoc {stepIndex + 1}/{sequence.Length} " +
+                $"ROI{current.RoiIndex + 1} {FormatColorName(current.Color)}, {FormatMatch(currentMatch)}.");
+            if (current == (1, LedColorFlags.Red))
+                progress?.Report("[ROI2][PASS]");
+            else if (current == (2, LedColorFlags.Orange))
+            {
+                orangeOnTimestamp = frame.CaptureTimestamp;
+                rememberOrangeCapture(new BellOrangeCapture(image, rois[current.RoiIndex], currentMatch));
+                progress?.Report("[ROI3][PASS]");
+                progress?.Report($"[INFO] {stepName}: Camera 1 da du bon pha. Camera 2 bat dau cham ROI1 Red " +
+                    $"tu sau t={elapsed.TotalMilliseconds:0.0}ms.");
+                while (camera2Handoff.TryDequeue(out var buffered))
+                {
+                    if (buffered.CaptureTimestamp > frame.CaptureTimestamp && ObserveRoi1(buffered))
+                        return Pass();
+                }
+            }
+
+            stepIndex++;
+            if (stepIndex == orangeStepIndex)
+            {
+                orangeDeadline = elapsed + _roi3OrangeTimeout;
+                var effectiveDeadline = orangeDeadline < timeout ? orangeDeadline : timeout;
+                var orangeRemaining = effectiveDeadline - Stopwatch.GetElapsedTime(startTimestamp);
+                if (orangeRemaining > TimeSpan.Zero)
+                    orangeTimeoutCts.CancelAfter(orangeRemaining);
+                else
+                    orangeTimeoutCts.Cancel();
+
+                progress?.Report($"[INFO] {stepName}: Cham ROI3 Orange ngay sau ROI3 Green, " +
+                    $"timeout rieng {_roi3OrangeTimeout.TotalMilliseconds:0}ms, han t={effectiveDeadline.TotalMilliseconds:0.0}ms.");
+            }
         }
 
-        if (stepIndex == sequence.Length && roi1RedPassed)
-        {
-            if (framesLost())
-                return Fail("Mat khung hinh do hang doi day, khong the xac nhan ket qua camera.");
-
-            var message = $"[ACK][PASS] {stepName} - Camera 1: ROI2 Blue -> ROI2 Red -> ROI3 Green -> ROI3 Orange. Camera 2: ROI1 Red. {BestMatches()}";
-            _logger.LogInformation("{Message}", message);
-            progress?.Report(message);
-            return new TestStepResult { StepName = stepName, IsPassed = true, Message = message };
-        }
+        if (!ct.IsCancellationRequested && greenOffPending && _roi3GreenStartupGrace <= timeout)
+            return GreenStartupTimeout();
 
         var orangeTimedOut = !ct.IsCancellationRequested && stepIndex == orangeStepIndex && orangeDeadline < timeout;
         var reason = ct.IsCancellationRequested
@@ -829,18 +929,84 @@ public sealed class LedDetectionService : ILedDetectionService
         {
             var pending = sequence[stepIndex];
             var color = $"ROI{pending.RoiIndex + 1} {FormatColorName(pending.Color)}";
-            var detail = ledStillOn ?? (waitForColorToClear
-                ? $"{color} xuat hien som va chua tat de ghi nhan lan sang moi"
-                : $"chua thay {color} dat nguong");
+            var detail = ledStillOn ?? $"chua thay {color} dat nguong";
             details.Add($"Camera 1 buoc {stepIndex + 1}/{sequence.Length}: {detail}");
         }
-        if (!roi1RedPassed && !orangeTimedOut)
-            details.Add("Camera 2: chua thay ROI1 Red dat nguong so voi anh nen");
+        if (orangeOnTimestamp is null && FindFirstPendingOff() is var pendingOff && pendingOff >= 0)
+            details.Add($"Chua xac nhan {PhaseColor(pendingOff)} OFF du 2 khung lien tiep");
+        if (orangeOnTimestamp is not null)
+        {
+            details.Add($"Camera 2: ROI1 Red chua dat {ledWindows.Count}/{ledWindows.Count} trong mot khung hinh sau ROI3 Orange");
+        }
         return Fail($"{reason}. {string.Join(". ", details)}.");
+
+        bool ObserveRoi1(BellLedFrame frame)
+        {
+            ValidateBellFrame(frame);
+            if (FrameSize(frame.Image) != cameraSizes[1])
+                throw new InvalidDataException("Kich thuoc anh Camera 2 da thay doi trong pha ROI1 Red.");
+
+            MeasureBellRoi1((x, y) => ReadBgrPixel(frame.Image, x, y), ledWindows, ledCenters, roi1Matches, centerBaseline);
+            var litCount = roi1Matches.Count(match => match.Passed);
+            var matchedPixels = roi1Matches.Sum(match => match.Matched);
+            if (litCount > bestRoi1Count || litCount == bestRoi1Count && matchedPixels > bestRoi1Pixels)
+            {
+                bestRoi1Count = litCount;
+                bestRoi1Pixels = matchedPixels;
+                var elapsed = Stopwatch.GetElapsedTime(startTimestamp, frame.CaptureTimestamp);
+                bestRoi1Summary = $"{litCount}/{ledWindows.Count} LED do, t={elapsed.TotalMilliseconds:0.0}ms. " +
+                    FormatBellRoi1Matches(roi1Matches);
+            }
+
+            return litCount == ledWindows.Count;
+        }
+
+        TestStepResult Pass()
+        {
+            if (framesLost())
+                return Fail("Mat khung hinh do hang doi day, khong the xac nhan ket qua camera.");
+
+            progress?.Report($"[INFO] {stepName}: Camera 2 dat ROI1 Red sau pha ROI3 Orange, {bestRoi1Summary}.");
+            var message = $"[ACK][PASS] {stepName} - ROI2 Blue -> ROI2 Red -> ROI3 Green -> ROI3 Orange -> ROI1 Red. {BestMatches()}";
+            _logger.LogInformation("{Message}", message);
+            progress?.Report(message);
+            return new TestStepResult { StepName = stepName, IsPassed = true, Message = message };
+        }
+
+        TestStepResult GreenStartupTimeout() =>
+            Fail($"ROI3 Green tu trang thai nghi chua OFF du {STARTUP_GREEN_OFF_FRAMES} khung lien tiep " +
+                $"trong {_roi3GreenStartupGrace.TotalMilliseconds:0}ms sau khi gui led_self_test " +
+                $"({startupGreenOffFrames}/{STARTUP_GREEN_OFF_FRAMES}).");
+
+        string PhaseColor(int index) => $"ROI{sequence[index].RoiIndex + 1} {FormatColorName(sequence[index].Color)}";
+
+        int FindFirstPendingOff() => Array.FindIndex(offChecks, check => check is { Complete: false });
+
+        void StartOffCheck(int index, TimeSpan elapsed)
+        {
+            var deadline = elapsed + _ledPhaseOffTimeout;
+            offChecks[index] = new BellPhaseOffCheck(elapsed, deadline);
+            progress?.Report($"[INFO] {stepName}: Cho {PhaseColor(index)} OFF 2 khung lien tiep, han t={deadline.TotalMilliseconds:0.0}ms.");
+        }
+
+        bool ObserveOff(int index, TimeSpan elapsed, bool isOn)
+        {
+            if (offChecks[index] is not { Complete: false } check || elapsed < check.Start)
+                return true;
+            if (elapsed >= check.Deadline)
+                return false;
+            check.ConsecutiveOffFrames = isOn ? 0 : check.ConsecutiveOffFrames + 1;
+            if (check.Complete)
+                progress?.Report($"[INFO] {stepName}: {PhaseColor(index)} da OFF 2 khung lien tiep, t={elapsed.TotalMilliseconds:0.0}ms.");
+            return true;
+        }
+
+        TestStepResult OffTimeout(int index) =>
+            Fail($"{PhaseColor(index)} chua OFF du 2 khung lien tiep trong {_ledPhaseOffTimeout.TotalMilliseconds:0}ms sau khi pha ke tiep bat.");
 
         void RememberBest((int RoiIndex, LedColorFlags Color) step, BellColorMatch match)
         {
-            var roiBest = bestMatches[step.RoiIndex];
+            var roiBest = bestMatches[step.RoiIndex - 1];
             if (!roiBest.TryGetValue(step.Color, out var best) || match.Matched > best.Matched)
                 roiBest[step.Color] = match;
         }
@@ -851,7 +1017,7 @@ public sealed class LedDetectionService : ILedDetectionService
         static string FormatMatch(BellColorMatch match) =>
             $"{FormatCount(match)}, t={match.Elapsed.TotalMilliseconds:0.0}ms";
 
-        string BestMatches() => BuildBestBellRoiMatchSummary(bestMatches[0], bestMatches[1], bestMatches[2]);
+        string BestMatches() => BuildBestBellRoiMatchSummary(bestRoi1Summary, bestMatches[0], bestMatches[1]);
 
         TestStepResult Fail(string detail)
         {
@@ -861,99 +1027,100 @@ public sealed class LedDetectionService : ILedDetectionService
         }
     }
 
-    public async Task<TestStepResult> VerifyBellLedRestAsync(
+    public async Task<TestStepResult> VerifyBellRoi1OffAsync(
         RoiRegion roi,
         IReadOnlyList<RoiRegion>? bellRois,
         IProgress<string>? progress,
         CancellationToken ct = default)
     {
-        progress?.Report($"[INFO] Bell LED Restore: Cho {_ledRestoreSettle.TotalMilliseconds:0}ms sau ACK truoc khi kiem tra LED OFF.");
+        const string stepName = "Bell ROI1 Restore";
         await Task.Delay(_ledRestoreSettle, ct).ConfigureAwait(false);
-        var startTimestamp = Stopwatch.GetTimestamp();
-        return await WithBellFramesAsync((frames, framesLost) =>
-            VerifyBellLedRestFramesAsync(frames, framesLost, roi, bellRois, startTimestamp, progress, ct)).ConfigureAwait(false);
-    }
-
-    private async Task<TestStepResult> VerifyBellLedRestFramesAsync(
-        ChannelReader<BellLedFrame> frames,
-        Func<bool> framesLost,
-        RoiRegion roi,
-        IReadOnlyList<RoiRegion>? bellRois,
-        long startTimestamp,
-        IProgress<string>? progress,
-        CancellationToken ct)
-    {
-        const string stepName = "Bell LED Restore";
-        const int requiredOffFrames = 3;
-        var colorsByCamera = new (int RoiIndex, LedColorFlags Color)[][]
+        var observationStart = Stopwatch.GetTimestamp();
+        var roi1Source = bellRois is { Count: >= 3 } ? bellRois[0] : roi;
+        return await WithBellFramesAsync(async (frames, framesLost) =>
         {
-            new[] { (1, LedColorFlags.Red), (2, LedColorFlags.Orange) },
-            new[] { (0, LedColorFlags.Red) },
-        };
-        var lastFrameTimestamp = new[] { startTimestamp - 1, startTimestamp - 1 };
-        var offFrames = new int[2];
-        var lastMeasurements = new[] { "chua nhan khung hinh", "chua nhan khung hinh" };
+            var (offFrame, detail) = await WaitForBellRoi1OffAsync(
+                frames, framesLost, roi1Source, _ledRestoreTimeout, ct, observationStart: observationStart).ConfigureAwait(false);
+            var passed = offFrame is not null;
+            if (passed)
+                progress?.Report("[ROI1][PASS]");
 
-        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        var remaining = _ledRestoreTimeout - Stopwatch.GetElapsedTime(startTimestamp);
-        timeoutCts.CancelAfter(remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero);
-
-        while (!timeoutCts.IsCancellationRequested)
-        {
-            BellLedFrame frame;
-            try
-            {
-                frame = await frames.ReadAsync(timeoutCts.Token).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException) when (!ct.IsCancellationRequested && timeoutCts.IsCancellationRequested)
-            {
-                break;
-            }
-
-            if (frame.CaptureTimestamp <= lastFrameTimestamp[frame.Camera] ||
-                Stopwatch.GetElapsedTime(startTimestamp, frame.CaptureTimestamp) >= _ledRestoreTimeout)
-                continue;
-            lastFrameTimestamp[frame.Camera] = frame.CaptureTimestamp;
-            ValidateBellFrame(frame);
-
-            var size = FrameSize(frame.Image);
-            var rois = ResolveBellRois(size, size, roi, bellRois);
-            var measurements = new List<string>();
-            var allOff = true;
-            foreach (var color in colorsByCamera[frame.Camera])
-            {
-                var area = rois[color.RoiIndex];
-                if (area.Width <= 0 || area.Height <= 0)
-                    return Finish(false, $"ROI{color.RoiIndex + 1} nam ngoai anh Camera {frame.Camera + 1}.");
-
-                var (matched, sampled, required) = CountBellRoiColorMatches(
-                    (x, y) => ReadBgrPixel(frame.Image, x, y), area, color);
-                var isOn = matched >= required;
-                allOff &= !isOn;
-                measurements.Add($"ROI{color.RoiIndex + 1} {FormatColorName(color.Color)} " +
-                    $"{(isOn ? "van sang" : "OFF")} ({matched}/{sampled}, required {required})");
-            }
-
-            offFrames[frame.Camera] = allOff ? offFrames[frame.Camera] + 1 : 0;
-            lastMeasurements[frame.Camera] = $"{string.Join(", ", measurements)}, khung OFF lien tiep {offFrames[frame.Camera]}/{requiredOffFrames}";
-            if (offFrames[0] >= requiredOffFrames && offFrames[1] >= requiredOffFrames)
-            {
-                if (framesLost())
-                    return Finish(false, "Mat khung hinh, khong the xac nhan LED OFF lien tiep.");
-                return Finish(true, "ROI2 Red, ROI3 Orange va ROI1 Red da OFF.");
-            }
-        }
-
-        ct.ThrowIfCancellationRequested();
-        return Finish(false, $"Khong xac nhan du {requiredOffFrames} khung OFF trong {_ledRestoreTimeout.TotalMilliseconds:0}ms. " +
-            $"Camera 1: {lastMeasurements[0]}. Camera 2: {lastMeasurements[1]}.");
-
-        TestStepResult Finish(bool passed, string detail)
-        {
             var message = $"[ACK][{(passed ? "PASS" : "FAIL")}] {stepName} - {detail}";
             progress?.Report(message);
             return new TestStepResult { StepName = stepName, IsPassed = passed, Message = message };
+        }).ConfigureAwait(false);
+    }
+
+    private async Task<(CameraFrame? OffFrame, string Detail)> WaitForBellRoi1OffAsync(
+        ChannelReader<BellLedFrame> frames,
+        Func<bool> framesLost,
+        RoiRegion roi1,
+        TimeSpan timeout,
+        CancellationToken ct,
+        BellLedFrame? firstFrame = null,
+        Size? expectedSize = null,
+        long? observationStart = null)
+    {
+        var startedAt = observationStart ?? Stopwatch.GetTimestamp();
+        var lastTimestamp = (firstFrame?.CaptureTimestamp ?? startedAt) - 1;
+        var consecutiveOff = 0;
+        var summary = "chua nhan khung Camera 2";
+        IReadOnlyList<Rectangle>? windows = null;
+        BellRoi1CenterRegions[]? centers = null;
+        var matches = new BellRoi1Match[BellRoi1Layout.LED_COUNT];
+
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var remaining = timeout - Stopwatch.GetElapsedTime(startedAt);
+        deadline.CancelAfter(remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero);
+        try
+        {
+            while (!deadline.IsCancellationRequested)
+            {
+                var frame = firstFrame ?? await frames.ReadAsync(deadline.Token).ConfigureAwait(false);
+                firstFrame = null;
+                deadline.Token.ThrowIfCancellationRequested();
+                if (frame.Camera == 0)
+                    continue;
+
+                if (frame.CaptureTimestamp <= lastTimestamp)
+                    continue;
+                if (Stopwatch.GetElapsedTime(startedAt, frame.CaptureTimestamp) >= timeout)
+                    break;
+
+                lastTimestamp = frame.CaptureTimestamp;
+                ValidateBellFrame(frame);
+                var size = FrameSize(frame.Image);
+                expectedSize ??= size;
+                if (size != expectedSize)
+                    return (null, "Kich thuoc anh Camera 2 da thay doi khi xac nhan ROI1 OFF.");
+                if (windows is null)
+                {
+                    var parent = BoundRoi(size, roi1);
+                    windows = GetBellRoi1Windows(parent);
+                    if (!CanMeasureBellRoi1(windows))
+                        return (null, BELL_ROI1_GEOMETRY_ERROR);
+                    centers = GetBellRoi1Centers(parent, windows);
+                }
+
+                var anyOn = MeasureBellRoi1((x, y) => ReadBgrPixel(frame.Image, x, y), windows, centers!, matches);
+                consecutiveOff = anyOn ? 0 : consecutiveOff + 1;
+                summary = FormatBellRoi1Matches(matches, checkOff: true);
+                if (consecutiveOff >= ROI1_OFF_FRAMES)
+                {
+                    if (framesLost())
+                        return (null, "Mat khung hinh, khong the xac nhan ROI1 OFF lien tiep.");
+                    return (frame.Image, $"Ca 6 o ROI1 OFF trong {ROI1_OFF_FRAMES} khung lien tiep. {summary}.");
+                }
+            }
         }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested && deadline.IsCancellationRequested)
+        {
+            // Report the latest Camera 2 measurements below.
+        }
+
+        ct.ThrowIfCancellationRequested();
+        return (null, $"Chua du {ROI1_OFF_FRAMES} khung OFF lien tiep trong {timeout.TotalMilliseconds:0}ms " +
+            $"({consecutiveOff}/{ROI1_OFF_FRAMES}). {summary}.");
     }
 
     private void SaveBellOrangeCapture(BellOrangeCapture capture, IProgress<string>? progress)
@@ -978,8 +1145,7 @@ public sealed class LedDetectionService : ILedDetectionService
                 graphics.DrawRectangle(roiPen, roi.Left, roi.Top, roi.Width - 1, roi.Height - 1);
                 CountBellRoiColorMatches(
                     (x, y) => ReadBgrPixel(capture.Image, x, y), roi, (2, LedColorFlags.Orange),
-                    (x, y) => ReadBgrPixel(capture.Baseline, x, y),
-                    (x, y) => graphics.DrawRectangle(matchPen, x - 1, y - 1, 2, 2));
+                    onMatchedPixel: (x, y) => graphics.DrawRectangle(matchPen, x - 1, y - 1, 2, 2));
             }
 
             bitmap.Save(markedPath, ImageFormat.Png);
@@ -1268,28 +1434,217 @@ public sealed class LedDetectionService : ILedDetectionService
             throw new InvalidDataException($"Du lieu BGR24 Camera {frame.Camera + 1} khong hop le.");
     }
 
-    private BellColorMatch MeasureBellRoiColor(
-        CameraFrame frame,
-        Rectangle roi,
-        (int RoiIndex, LedColorFlags Color) step,
-        CameraFrame baseline,
-        TimeSpan frameElapsed)
+    private IReadOnlyList<Rectangle> GetBellRoi1Windows(Rectangle parent) =>
+        _roiSettings?.GetBellRoi1Windows(parent) ?? BellRoi1Layout.GetWindows(parent);
+
+    private static bool CanMeasureBellRoi1(IReadOnlyList<Rectangle> windows)
     {
-        var (matched, sampled, required) = CountBellRoiColorMatches(
-            (x, y) => ReadBgrPixel(frame, x, y), roi, step, (x, y) => ReadBgrPixel(baseline, x, y));
-        return new BellColorMatch(matched, sampled, required, frameElapsed);
+        if (windows.Count != BellRoi1Layout.LED_COUNT)
+            return false;
+
+        for (var i = 0; i < windows.Count; i++)
+        {
+            var window = windows[i];
+            var columns = (window.Width + ROI1_SAMPLE_STEP - 1) / ROI1_SAMPLE_STEP;
+            var rows = (window.Height + ROI1_SAMPLE_STEP - 1) / ROI1_SAMPLE_STEP;
+            if (columns * rows < BELL_MIN_MATCHES || (i > 0 && windows[i - 1].Right > window.Left))
+                return false;
+        }
+
+        return true;
+    }
+
+    private static BellRoi1CenterRegions[] GetBellRoi1Centers(Rectangle parent, IReadOnlyList<Rectangle> windows)
+    {
+        var regions = new BellRoi1CenterRegions[windows.Count];
+        for (var i = 0; i < windows.Count; i++)
+        {
+            var window = windows[i];
+            if (window.Width < 3)
+                continue;
+
+            var insetX = Math.Max(1, window.Width / 4);
+            var insetY = window.Height / 4;
+            var center = Rectangle.Inflate(window, -insetX, -insetY);
+            var leftBoundary = i == 0 ? parent.Left : windows[i - 1].Right;
+            var rightBoundary = i == windows.Count - 1 ? parent.Right : windows[i + 1].Left;
+            regions[i] = new BellRoi1CenterRegions(center,
+                SideStrip(leftBoundary, window.Left, window.Left),
+                SideStrip(window.Right, rightBoundary, window.Right - insetX));
+
+            Rectangle SideStrip(int gapStart, int gapEnd, int insideEdge)
+            {
+                var gap = gapEnd - gapStart;
+                if (gap <= 0)
+                    return new Rectangle(insideEdge, center.Top, insetX, center.Height);
+
+                var width = Math.Min(gap, insetX);
+                return new Rectangle(gapStart + (gap - width) / 2, center.Top, width, center.Height);
+            }
+        }
+
+        return regions;
+    }
+
+    private static BellRoi1CenterSignals ReadBellRoi1Signals(
+        Func<int, int, Color> readPixel, BellRoi1CenterRegions regions)
+    {
+        var center = MeanSignals(regions.Center);
+        var left = MeanSignals(regions.Left);
+        var right = MeanSignals(regions.Right);
+        return new BellRoi1CenterSignals(
+            new BellRoi1CenterLight(center.White, left.White, right.White),
+            new BellRoi1CenterLight(center.Red, left.Red, right.Red));
+
+        (double White, double Red) MeanSignals(Rectangle area)
+        {
+            var whiteTotal = 0L;
+            var redTotal = 0L;
+            var samples = 0;
+            for (var y = area.Top; y < area.Bottom; y += ROI1_SAMPLE_STEP)
+            {
+                for (var x = area.Left; x < area.Right; x += ROI1_SAMPLE_STEP)
+                {
+                    var pixel = readPixel(x, y);
+                    // The lowest channel measures white brightness. Red excess isolates saturated red.
+                    whiteTotal += Math.Min(pixel.R, Math.Min(pixel.G, pixel.B));
+                    redTotal += Math.Max(0, pixel.R - Math.Max(pixel.G, pixel.B));
+                    samples++;
+                }
+            }
+
+            var scale = 255.0 * samples;
+            return samples > 0 ? (whiteTotal / scale, redTotal / scale) : default;
+        }
+    }
+
+    private bool MeasureBellRoi1(
+        Func<int, int, Color> readPixel,
+        IReadOnlyList<Rectangle> windows,
+        BellRoi1CenterRegions[] centers,
+        BellRoi1Match[] results,
+        BellRoi1CenterSignals[]? baseline = null)
+    {
+        var anyOn = false;
+        var whiteThreshold = _bellLedColorThresholds.Roi1WhiteCenter;
+        for (var i = 0; i < windows.Count; i++)
+        {
+            var profile = _roi1Profiles[i];
+            var (matched, sampled, _) = CountRoiColorMatches(
+                readPixel, windows[i], "bell", LedColorFlags.Red,
+                bellColorThreshold: profile.Color, sampleStep: ROI1_SAMPLE_STEP);
+            var ratio = (double)matched / sampled;
+            var signals = ReadBellRoi1Signals(readPixel, centers[i]);
+            var dark = baseline is null ? default : baseline[i];
+            var redRise = signals.Red.IncreaseFrom(dark.Red);
+            var redOn = matched >= BELL_MIN_MATCHES && ratio >= profile.MinOnMatchRatio &&
+                signals.Red.Contrast >= profile.MinRedCenterContrast &&
+                redRise.Center >= profile.MinRedCenterContrast && redRise.Contrast >= profile.MinRedCenterContrast;
+
+            var light = signals.White;
+            var rise = light.IncreaseFrom(dark.White);
+            var whiteVisible = light.Center >= whiteThreshold.MinValue && light.Contrast >= whiteThreshold.MinContrast;
+            var whiteOn = whiteVisible && rise.Center >= whiteThreshold.MinIncrease && rise.Contrast >= whiteThreshold.MinContrast;
+            results[i] = new BellRoi1Match(redOn, whiteOn, whiteVisible, matched, sampled,
+                profile.MinOnMatchRatio, profile.MaxOffMatchRatio, light, rise.Center, rise.Contrast,
+                signals.Red.Contrast, redRise.Center, redRise.Contrast, profile.MinRedCenterContrast);
+            anyOn |= !results[i].IsOff;
+        }
+        return anyOn;
+    }
+
+    private string FormatBellRoi1Matches(BellRoi1Match[] results, bool checkOff = false)
+    {
+        var whiteThreshold = _bellLedColorThresholds.Roi1WhiteCenter;
+        return string.Join(", ", results.Select((match, i) =>
+        {
+            var summary = checkOff
+                ? $"{BellRoi1Layout.GetName(i)} {(match.IsOff ? "OFF" : "van sang")} " +
+                    $"({match.Matched}/{match.Sampled}, toi da {match.OffLimit:P1}" +
+                    $"{(match.WhiteVisible ? ", tam trang sang" : string.Empty)})"
+                : $"{BellRoi1Layout.GetName(i)} {(match.RedOn ? "ON" : match.WhiteOn ? "ON (tam trang)" : "thieu sang")} " +
+                    $"({match.Matched}/{match.Sampled}, toi thieu {match.OnLimit:P1}, tam={match.Light.Center:F2}, " +
+                    $"tang={match.CenterRise:F2}, noi hon hai ben={match.RiseContrast:F2}, " +
+                    $"tuong phan do={match.RedContrast:F3}, do tang tai tam={match.RedCenterRise:F3}, " +
+                    $"tuong phan tang do={match.RedRiseContrast:F3}, nguong tam do={match.RedCenterLimit:F3})";
+            if (i != 0)
+                return summary;
+
+            var light = match.Light;
+            var values = FormattableString.Invariant(
+                $"tam={light.Center:F4}, dai trai={light.Left:F4}, dai phai={light.Right:F4}, tuong phan truc tiep={light.Contrast:F4}");
+            var limits = FormattableString.Invariant(
+                $"minValue={whiteThreshold.MinValue:F4}, minIncrease={whiteThreshold.MinIncrease:F4}, minContrast={whiteThreshold.MinContrast:F4}");
+            return $"{summary} [{values}; {limits}]";
+        }));
+    }
+
+    private static BellRoi1Profile[] CreateRoi1Profiles(BellLedColorThresholds thresholds)
+    {
+        var names = Enumerable.Range(0, BellRoi1Layout.LED_COUNT).Select(BellRoi1Layout.GetName).ToArray();
+        var configured = thresholds.Roi1RedLeds;
+        const string configKey = "ledColorThresholds.roi1RedLeds";
+        if (configured is null || configured.Any(entry => !names.Contains(entry.Key) || entry.Value is null))
+            throw new InvalidDataException($"{configKey}: chi dung cac khoa ROI1.1 den ROI1.6.");
+
+        var profiles = new BellRoi1Profile[names.Length];
+        for (var i = 0; i < names.Length; i++)
+        {
+            var settings = configured.GetValueOrDefault(names[i]) ?? new BellRoi1LedThreshold();
+            var color = new BellLedColorThreshold
+            {
+                MinHue = settings.MinHue ?? thresholds.Roi1Red.MinHue,
+                MaxHue = settings.MaxHue ?? thresholds.Roi1Red.MaxHue,
+                MinSaturation = settings.MinSaturation ?? thresholds.Roi1Red.MinSaturation,
+                MinValue = settings.MinValue ?? thresholds.Roi1Red.MinValue,
+            };
+            var name = $"{configKey}.{names[i]}";
+            ValidateBellLedColorThreshold(color, name);
+            if (!(settings.MaxOffMatchRatio >= 0 && settings.MaxOffMatchRatio < settings.MinOnMatchRatio &&
+                settings.MinOnMatchRatio <= 1))
+                throw new InvalidDataException($"{name}: can 0 <= maxOffMatchRatio < minOnMatchRatio <= 1.");
+            if (!(settings.MinRedCenterContrast is > 0 and <= 1))
+                throw new InvalidDataException($"{name}.minRedCenterContrast phai > 0 va <= 1.");
+
+            profiles[i] = new BellRoi1Profile(color, settings.MinOnMatchRatio, settings.MaxOffMatchRatio,
+                settings.MinRedCenterContrast);
+        }
+
+        return profiles;
+    }
+
+    private readonly record struct BellRoi1Profile(
+        BellLedColorThreshold Color, double MinOnMatchRatio, double MaxOffMatchRatio, double MinRedCenterContrast);
+
+    private readonly record struct BellRoi1CenterRegions(Rectangle Center, Rectangle Left, Rectangle Right);
+
+    private readonly record struct BellRoi1CenterSignals(BellRoi1CenterLight White, BellRoi1CenterLight Red);
+
+    private readonly record struct BellRoi1CenterLight(double Center, double Left, double Right)
+    {
+        public double Contrast => Center - Math.Max(Left, Right);
+
+        public BellRoi1CenterLight IncreaseFrom(BellRoi1CenterLight baseline) =>
+            new(Center - baseline.Center, Left - baseline.Left, Right - baseline.Right);
+    }
+
+    private readonly record struct BellRoi1Match(
+        bool RedOn, bool WhiteOn, bool WhiteVisible, int Matched, int Sampled, double OnLimit, double OffLimit,
+        BellRoi1CenterLight Light, double CenterRise, double RiseContrast,
+        double RedContrast, double RedCenterRise, double RedRiseContrast, double RedCenterLimit)
+    {
+        public bool Passed => RedOn || WhiteOn;
+        public bool IsOff => !WhiteVisible && (double)Matched / Sampled <= OffLimit;
     }
 
     private (int Matched, int Sampled, int Required) CountBellRoiColorMatches(
         Func<int, int, Color> readPixel,
         Rectangle roi,
         (int RoiIndex, LedColorFlags Color) step,
-        Func<int, int, Color>? readBaselinePixel = null,
         Action<int, int>? onMatchedPixel = null)
     {
         var threshold = step switch
         {
-            (0, LedColorFlags.Red) => _bellLedColorThresholds.Roi1Red,
             (1, LedColorFlags.Blue) => _bellLedColorThresholds.Roi2Blue,
             (1, LedColorFlags.Red) => _bellLedColorThresholds.Roi2Red,
             (2, LedColorFlags.Green) => _bellLedColorThresholds.Roi3Green,
@@ -1299,11 +1654,8 @@ public sealed class LedDetectionService : ILedDetectionService
         return CountRoiColorMatches(
             readPixel, roi, "bell", step.Color,
             requiredRatio: 0.02,
-            minimumRequiredMatches: 3,
-            readBaselinePixel: readBaselinePixel,
-            minValueDelta: 0.18,
+            minimumRequiredMatches: BELL_MIN_MATCHES,
             bellColorThreshold: threshold,
-            allowColorChange: step.RoiIndex != 0,
             onMatchedPixel: onMatchedPixel);
     }
 
@@ -1317,7 +1669,7 @@ public sealed class LedDetectionService : ILedDetectionService
     private readonly record struct BellColorMatch(int Matched, int Sampled, int Required, TimeSpan Elapsed);
 
     private static string BuildBestBellRoiMatchSummary(
-        IReadOnlyDictionary<LedColorFlags, BellColorMatch> roi1Matches,
+        string roi1Summary,
         IReadOnlyDictionary<LedColorFlags, BellColorMatch> roi2Matches,
         IReadOnlyDictionary<LedColorFlags, BellColorMatch> roi3Matches)
     {
@@ -1325,7 +1677,7 @@ public sealed class LedDetectionService : ILedDetectionService
             => matches.Count == 0 ? "NotChecked" : string.Join("; ", matches.Select(item =>
                 $"{FormatColorName(item.Key)}={item.Value.Matched}/{item.Value.Sampled}, required {item.Value.Required}, t={item.Value.Elapsed.TotalMilliseconds:0}ms"));
 
-        return $"Best by color: ROI1({FormatMatches(roi1Matches)}); ROI2({FormatMatches(roi2Matches)}); ROI3({FormatMatches(roi3Matches)})";
+        return $"Best by color: ROI1({roi1Summary}); ROI2({FormatMatches(roi2Matches)}); ROI3({FormatMatches(roi3Matches)})";
     }
 
     private static string FormatColorName(LedColorFlags colorFlag)
@@ -1403,13 +1755,10 @@ public sealed class LedDetectionService : ILedDetectionService
         LedColorFlags colorFlag,
         double requiredRatio = 0.04,
         int minimumRequiredMatches = 5,
-        Func<int, int, Color>? readBaselinePixel = null,
-        double minValueDelta = 0,
         BellLedColorThreshold? bellColorThreshold = null,
-        bool allowColorChange = false,
-        Action<int, int>? onMatchedPixel = null)
+        Action<int, int>? onMatchedPixel = null,
+        int sampleStep = 4)
     {
-        const int sampleStep = 4;
         var useBellHsv = deviceType.Equals("bell", StringComparison.OrdinalIgnoreCase);
         var thresholds = useBellHsv ? null : _thresholdProvider.GetProfile(deviceType);
         var sampleCount = 0;
@@ -1421,16 +1770,6 @@ public sealed class LedDetectionService : ILedDetectionService
             {
                 sampleCount++;
                 var color = readPixel(x, y);
-                if (readBaselinePixel is not null && minValueDelta > 0)
-                {
-                    var baselineColor = readBaselinePixel(x, y);
-                    if (GetValue(color) - GetValue(baselineColor) < minValueDelta &&
-                        (!allowColorChange || IsBellHsvColor(baselineColor, colorFlag, bellColorThreshold)))
-                    {
-                        continue;
-                    }
-                }
-
                 var matched = useBellHsv
                     ? IsBellHsvColor(color, colorFlag, bellColorThreshold)
                     : colorFlag switch
@@ -1458,11 +1797,6 @@ public sealed class LedDetectionService : ILedDetectionService
 
         var requiredMatches = Math.Max(minimumRequiredMatches, (int)Math.Ceiling(sampleCount * requiredRatio));
         return (matchCount, sampleCount, requiredMatches);
-    }
-
-    private static double GetValue(Color color)
-    {
-        return Math.Max(color.R, Math.Max(color.G, color.B)) / 255.0;
     }
 
     private static void ValidateBellLedColorThreshold(BellLedColorThreshold threshold, string configKey)

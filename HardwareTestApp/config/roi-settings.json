@@ -87,6 +87,14 @@
       ]
     }
   },
+  "BellRoi1Regions": {
+    "ROI1.1": { "X": 0.023333, "Y": 0.22, "Width": 0.12, "Height": 0.56 },
+    "ROI1.2": { "X": 0.19,     "Y": 0.22, "Width": 0.12, "Height": 0.56 },
+    "ROI1.3": { "X": 0.356667, "Y": 0.22, "Width": 0.12, "Height": 0.56 },
+    "ROI1.4": { "X": 0.523333, "Y": 0.22, "Width": 0.12, "Height": 0.56 },
+    "ROI1.5": { "X": 0.69,     "Y": 0.22, "Width": 0.12, "Height": 0.56 },
+    "ROI1.6": { "X": 0.856667, "Y": 0.22, "Width": 0.12, "Height": 0.56 }
+  },
   "ReferenceFrameWidth": 0,
   "ReferenceFrameHeight": 0
 }
