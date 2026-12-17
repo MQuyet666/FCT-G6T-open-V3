@@ -390,6 +390,17 @@ public class G6TAdapter : IG6TAdapter
         }
     }
 
+    public Task<G6TResponse> SetButtonServoAsync(
+        bool pressed, CancellationToken ct = default, Action<string>? onDiagnostic = null)
+    {
+        var command = new G6TCommand
+        {
+            CommandId = G6TCommandId.RelayOutput,
+            Data = new byte[] { 0x01, pressed ? (byte)0x01 : (byte)0x00 },
+        };
+        return SendRawFrameAsync(command.CommandId, BuildFrame(command), ct, singleAttempt: true, onDiagnostic: onDiagnostic);
+    }
+
     internal byte[] BuildFrame(G6TCommand command)
     {
         var body = new List<byte>();
@@ -424,12 +435,23 @@ public class G6TAdapter : IG6TAdapter
     /// <summary>
     /// Gửi frame đã build sẵn và chờ ACK, dùng cho các command không đi qua BuildFrame tiêu chuẩn.
     /// </summary>
-    private async Task<G6TResponse> SendRawFrameAsync(G6TCommandId expectedCommandId, byte[] frame, CancellationToken ct)
+    private async Task<G6TResponse> SendRawFrameAsync(
+        G6TCommandId expectedCommandId, byte[] frame, CancellationToken ct, bool singleAttempt = false,
+        Action<string>? onDiagnostic = null)
     {
         var portName = string.IsNullOrWhiteSpace(_connectedComPort) ? "UNKNOWN" : _connectedComPort;
         Exception? lastException = null;
+        var maxAttempts = singleAttempt ? 1 : _frameRetryCount + 1;
+        var receivedBytes = 0;
+        var rejectedFrames = 0;
+        Action<byte[]>? onIncompleteFrame = onDiagnostic is null ? null : raw =>
+        {
+            receivedBytes += raw.Length;
+            rejectedFrames++;
+            ReportRx($"Incomplete ({raw.Length}/8 byte): {BytesToHex(raw)} - chua du 8 byte khi dung doc ACK.");
+        };
 
-        for (var attempt = 1; attempt <= _frameRetryCount + 1; attempt++)
+        for (var attempt = 1; attempt <= maxAttempts; attempt++)
         {
             ct.ThrowIfCancellationRequested();
 
@@ -439,22 +461,29 @@ public class G6TAdapter : IG6TAdapter
 
             try
             {
-                await _port.SendAsync(frame, CancellationToken.None).ConfigureAwait(false);
+                await _port.SendAsync(frame, singleAttempt ? ct : CancellationToken.None).ConfigureAwait(false);
             }
             catch (HalHardwareException ex)
             {
                 throw new DomainHardwareException($"G6T COM {portName} hardware error while sending frame.", ex);
             }
 
+            onDiagnostic?.Invoke($"[TRACE] Servo Down TX [{portName}] - Da ghi {frame.Length} byte: {BytesToHex(frame)}");
             using var attemptCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             attemptCts.CancelAfter(_frameAckTimeout);
+            ReportRx($"Bat dau cho ACK 0x{(byte)expectedCommandId:X2}.");
 
             while (!attemptCts.IsCancellationRequested)
             {
                 byte[] raw;
                 try
                 {
-                    raw = await _port.ReceiveAsync(attemptCts.Token).ConfigureAwait(false);
+                    raw = await _port.ReceiveAsync(attemptCts.Token, onIncompleteFrame).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (attemptCts.IsCancellationRequested)
+                {
+                    ReportRxSummary();
+                    throw;
                 }
                 catch (HalHardwareException ex)
                 {
@@ -463,16 +492,25 @@ public class G6TAdapter : IG6TAdapter
                 catch (TimeoutException ex)
                 {
                     if (ct.IsCancellationRequested)
+                    {
+                        ReportRxSummary();
                         throw new OperationCanceledException(ct);
+                    }
                     lastException = ex;
                     break;
                 }
 
                 _logger.LogDebug("G6T RX [{Port}] attempt {Attempt}: {Frame}", portName, attempt, BytesToHex(raw));
+                if (onDiagnostic is not null)
+                {
+                    receivedBytes += raw.Length;
+                    ReportRx($"Raw ({raw.Length} byte): {BytesToHex(raw)}");
+                }
 
                 if (raw.Length < 8)
                 {
                     lastException = new InvalidDataException($"Response quá ngắn: {raw.Length} bytes | [PORT][{portName}] IsOpen={_port.IsOpen} | [TX][{portName}] {BytesToHex(frame)} | [RX][{portName}] {BytesToHex(raw)}");
+                    ReportRejected(lastException);
                     continue;
                 }
 
@@ -484,15 +522,18 @@ public class G6TAdapter : IG6TAdapter
                 catch (InvalidDataException ex)
                 {
                     lastException = ex;
+                    ReportRejected(ex);
                     continue;
                 }
 
                 if (parsed.CommandId != expectedCommandId)
                 {
                     lastException = new InvalidDataException($"ACK command mismatch — expected 0x{(byte)expectedCommandId:X2}, got 0x{(byte)parsed.CommandId:X2} | [PORT][{portName}] IsOpen={_port.IsOpen} | [TX][{portName}] {BytesToHex(frame)} | [RX][{portName}] {BytesToHex(raw)}");
+                    ReportRejected(lastException);
                     continue;
                 }
 
+                ReportRx($"ACK hop le: cmd=0x{(byte)parsed.CommandId:X2}, status=0x{(byte)parsed.Status:X2}.");
                 return new G6TResponse
                 {
                     CommandId = parsed.CommandId,
@@ -505,9 +546,29 @@ public class G6TAdapter : IG6TAdapter
             }
         }
 
-        var timeoutMsg = $"ACK timeout after {_frameRetryCount + 1} attempts | [PORT][{portName}] IsOpen={_port.IsOpen} | [TX][{portName}] {BytesToHex(frame)} | [RX][{portName}] <empty>";
+        var timeoutMsg = $"ACK timeout after {maxAttempts} attempts | [PORT][{portName}] IsOpen={_port.IsOpen} | [TX][{portName}] {BytesToHex(frame)} | [RX][{portName}] <empty>";
         _logger.LogError("G6T SendRawFrameAsync [{Port}]: {Error}", portName, timeoutMsg);
+        ReportRxSummary();
         throw lastException ?? new TimeoutException(timeoutMsg);
+
+        void ReportRx(string message) => onDiagnostic?.Invoke($"[TRACE] Servo Down RX [{portName}] - {message}");
+
+        void ReportRejected(Exception error)
+        {
+            if (onDiagnostic is null)
+                return;
+            rejectedFrames++;
+            var frameDetails = error.Message.IndexOf(" | [PORT]", StringComparison.Ordinal);
+            var reason = frameDetails < 0 ? error.Message : error.Message[..frameDetails];
+            ReportRx($"Loai frame: {reason}");
+        }
+
+        void ReportRxSummary()
+        {
+            ReportRx(receivedBytes == 0
+                ? "Ket thuc cho ACK: nhan 0 byte."
+                : $"Ket thuc cho ACK: nhan {receivedBytes} byte, loai {rejectedFrames} frame, chua co ACK hop le.");
+        }
     }
 
     internal static byte CalcBcc(byte[] frame)

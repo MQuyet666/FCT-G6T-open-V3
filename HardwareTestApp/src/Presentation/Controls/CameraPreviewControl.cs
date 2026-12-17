@@ -9,6 +9,7 @@ public partial class CameraPreviewControl : UserControl
 {
     private readonly ICameraPreviewAppService _camera;
     private readonly IRoiSettingsService _roiSettingsService;
+    private readonly ILedDetectionService _ledDetectionService;
     private readonly ConcurrentQueue<Bitmap> _frameBuffer = new();
     private Bitmap? _previousFrame;
     private PictureBox pictureBox = null!;
@@ -52,11 +53,13 @@ public partial class CameraPreviewControl : UserControl
     }
 
     // Inject interface � kh�ng new tr?c ti?p adapter
-    public CameraPreviewControl(ICameraPreviewAppService camera, IRoiSettingsService roiSettingsService)
+    public CameraPreviewControl(ICameraPreviewAppService camera, IRoiSettingsService roiSettingsService,
+        ILedDetectionService ledDetectionService)
     {
         InitializeComponent();
         _camera = camera;
         _roiSettingsService = roiSettingsService;
+        _ledDetectionService = ledDetectionService;
         ApplyDeviceRoiLayout("smoke");
     }
 
@@ -135,6 +138,8 @@ public partial class CameraPreviewControl : UserControl
 
     public void SetRoi1Detected(bool detected)
     {
+        if (_currentDeviceType.Equals("button", StringComparison.OrdinalIgnoreCase))
+            return;
         _roi1Color = detected ? Color.Lime : Color.Red;
         pictureBox.Invalidate();
     }
@@ -172,6 +177,8 @@ public partial class CameraPreviewControl : UserControl
     /// </summary>
     public void SetRoi2Detected(bool detected)
     {
+        if (_currentDeviceType.Equals("button", StringComparison.OrdinalIgnoreCase))
+            return;
         _roi2Color = detected ? Color.Lime : Color.Red;
         pictureBox.Invalidate();
     }
@@ -181,6 +188,8 @@ public partial class CameraPreviewControl : UserControl
     /// </summary>
     public void SetRoi3Detected(bool detected)
     {
+        if (_currentDeviceType.Equals("button", StringComparison.OrdinalIgnoreCase))
+            return;
         _roi3Color = detected ? Color.Lime : Color.Red;
         pictureBox.Invalidate();
     }
@@ -268,10 +277,11 @@ public partial class CameraPreviewControl : UserControl
             }
             else
             {
-                // Button: ROI1=Blue, ROI2=Yellow, ROI3=Red
-                _roi1Color = IsExpectedLedDetectedInRoi(newFrame, _roi1SegmentRect, ExpectedLedColor.Blue) ? Color.Lime : Color.Red;
-                _roi2Color = IsExpectedLedDetectedInRoi(newFrame, _roi2SourceRect, ExpectedLedColor.Yellow) ? Color.Lime : Color.Red;
-                _roi3Color = IsExpectedLedDetectedInRoi(newFrame, _roi3SourceRect, ExpectedLedColor.Red) ? Color.Lime : Color.Red;
+                var detected = _ledDetectionService.GetButtonPreviewRoiStates(
+                    newFrame, new[] { _roi1SegmentRect, _roi2SourceRect, _roi3SourceRect });
+                _roi1Color = detected[0] ? Color.Lime : Color.Red;
+                _roi2Color = detected[1] ? Color.Lime : Color.Red;
+                _roi3Color = detected[2] ? Color.Lime : Color.Red;
             }
         }
 

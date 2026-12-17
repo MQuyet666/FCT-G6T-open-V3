@@ -145,7 +145,7 @@ namespace FCT.G6T
                     sp.GetRequiredService<IDetectorAdapter>(),
                     sp.GetRequiredService<ICameraPreviewAppService>(),
                     sp.GetRequiredService<ILedDetectionService>(),
-                    sp.GetRequiredService<ILogger<SmokeDeviceTestService>>(),
+                    sp.GetRequiredService<ILogger<HeatDeviceTestService>>(),
                     serialSettings.G6tBaudRate,
                     serialSettings.DetectorBaudRate,
                     TimeSpan.FromSeconds(testTimeouts.CommandAckTimeoutSeconds),

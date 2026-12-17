@@ -6,9 +6,9 @@
     "steps": [
       {
         "order": 1,
-        "description": "Enable power and detect blinking red, blue, yellow LEDs in ROI",
+        "description": "Enable power, detect each LED in its expected ROI at least once, then confirm all three are OFF in 3 consecutive frames",
         "command": "POWER_ON_AND_LED_DETECT",
-        "expectedLed": "RED,BLUE,YELLOW,BLINK",
+        "expectedLed": "ROI1=BLUE,ROI2=YELLOW,ROI3=RED;EACH_ON_ONCE;ALL_OFF_3_FRAMES",
         "timeout": 5000,
         "maxRetry": 1
       }
@@ -36,11 +36,11 @@
     "steps": [
       {
         "order": 1,
-        "description": "Send activate_the_button, wait 2 seconds, and detect ROI3 red LED blinking 1 time within 5 seconds",
-        "command": "ACTIVATE_THE_BUTTON",
-        "expectedLed": "ROI3=RED_BLINK_1",
-        "timeout": 15000,
-        "maxRetry": 1
+        "description": "Require a successful servo press ACK and a red blink in ROI3 within 5 seconds of pressing. Release the servo on detection or failure, and require a successful release ACK to pass. Each servo command has a 3-second ACK timeout.",
+        "command": "SERVO_PRESS_AND_RELEASE",
+        "expectedLed": "ROI3=RED_BLINK_AT_LEAST_1",
+        "timeout": 5000,
+        "maxRetry": 0
       }
     ]
   },
@@ -51,9 +51,9 @@
     "steps": [
       {
         "order": 1,
-        "description": "Send Close WDI On and detect 3 LEDs blinking 1 time",
+        "description": "Capture a baseline before Close WDI On, detect each LED, then confirm 3 consecutive OFF frames per ROI against the baseline",
         "command": "CLOSE_WDI_ON",
-        "expectedLed": "RED,GREEN,YELLOW,BLINK_1",
+        "expectedLed": "ROI1=BLUE,ROI2=YELLOW,ROI3=RED;OFF_3_FRAMES_PER_ROI",
         "timeout": 5000,
         "maxRetry": 1
       }

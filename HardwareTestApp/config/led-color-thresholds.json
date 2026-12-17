@@ -1,6 +1,14 @@
 {
   "Devices": {
     "smoke": {
+      "PowerOn": {
+        "ConfirmFrames": 2,
+        "MinOnPixels": 5,
+        "MaxOffPixels": 0,
+        "MaxRedOffPixels": 24,
+        "PresenceMinChannel": 70,
+        "PresenceMinColorDifference": 25
+      },
       "Red": {
         "RedMin": 200,
         "GreenMax": 80,
@@ -41,6 +49,13 @@
       }
     },
     "heat": {
+      "PowerOn": {
+        "ConfirmFrames": 2,
+        "MinOnPixels": 5,
+        "MaxOffPixels": 0,
+        "PresenceMinChannel": 70,
+        "PresenceMinColorDifference": 25
+      },
       "Red": {
         "RedMin": 200,
         "GreenMax": 80,
@@ -81,11 +96,62 @@
       }
     },
     "button": {
+      "ButtonLedTest": {
+        "UseOffBaseline": true,
+        "SaveRoi2DebugImages": true,
+        "OffMaxChannel": 100,
+        "BrightnessDelta": 20,
+        "OffBrightnessDelta": 30,
+        "MaxOffBrightPixels": 60,
+        "MinColorPixels": 5,
+        "MinColorRatio": 0.04,
+        "YellowCoreDetection": {
+          "Enabled": true,
+          "CoreMinChannel": 180,
+          "CorePeakDrop": 20,
+          "MinCorePixels": 5,
+          "ColorRingWidthPixels": 4,
+          "MinClusterPixels": 10,
+          "MinClusterRingAreaRatio": 0.1,
+          "MinYellowRingPixels": 10,
+          "MinYellowRingRatio": 0.6
+        },
+        "BlueReflectionFilter": {
+          "Enabled": true,
+          "MinClusterPixels": 20,
+          "MinClusterAreaRatio": 0.04,
+          "MinClusterRingAreaRatio": 0.08,
+          "CoreMinChannel": 180,
+          "MinCorePixels": 5,
+          "CorePeakDrop": 20,
+          "ColorRingWidthPixels": 3,
+          "MinColorRingPixels": 5,
+          "MinColorRingRatio": 0.6,
+          "MinSurroundPixels": 10,
+          "SurroundMarginPixels": 3,
+          "MinCoreContrast": 25
+        },
+        "RedReflectionFilter": {
+          "Enabled": true,
+          "MinClusterPixels": 20,
+          "MinClusterAreaRatio": 0.04,
+          "MinClusterRingAreaRatio": 0.20,
+          "CoreMinChannel": 200,
+          "MinCorePixels": 5,
+          "CorePeakDrop": 20,
+          "ColorRingWidthPixels": 8,
+          "MinColorRingPixels": 5,
+          "MinColorRingRatio": 0.6,
+          "MinSurroundPixels": 10,
+          "SurroundMarginPixels": 3,
+          "MinCoreContrast": 25
+        }
+      },
       "Red": {
         "RedMin": 110,
         "GreenMax": 210,
         "BlueMax": 210,
-        "RedToGreenMin": 1.08,
+        "RedToGreenMin": 1.40,
         "RedToBlueMin": 1.08
       },
       "Green": {
@@ -104,13 +170,13 @@
       },
       "Yellow": {
         "RedMin": 150,
-        "GreenMin": 130,
+        "GreenMin": 135,
         "BlueMax": 200,
         "RedToGreenMin": 0.85,
-        "RedToGreenMax": 2.0,
+        "RedToGreenMax": 1.35,
         "GreenToRedMin": 0.5,
         "GreenToRedMax": 1.35,
-        "MinRedGreenToBlueRatio": 1.5
+        "MinRedGreenToBlueRatio": 1.10
       },
       "Orange": {
         "RedMin": 200,

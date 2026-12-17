@@ -14,6 +14,9 @@ namespace FCT.G6T.Application.Services;
 
 public class ButtonDeviceTestService : IButtonDeviceTestService
 {
+    private static readonly TimeSpan ButtonBlinkTimeout = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan ButtonServoAckTimeout = TimeSpan.FromSeconds(3);
+
     private readonly int _g6tBaudRate;
     private readonly int _detectorBaudRate;
     private readonly TimeSpan _ackTimeout;
@@ -116,33 +119,44 @@ public class ButtonDeviceTestService : IButtonDeviceTestService
         }
 
         var results = new List<TestStepResult>();
+        var wdiFailed = false;
 
         try
         {
-            progress?.Report("[STEP] Cấp nguồn: gửi frame tới G6T, chờ ACK 3s");
         progress?.Report("[STEP] LED ROI Detect: chờ detect đủ màu đỏ + xanh + vàng và trạng thái blink");
         progress?.Report("[ROI1][RESET]");
 
         var powerResults = new List<TestStepResult>();
-        var powerTask = ExecuteCommandStepWithRetryAsync(
-            stepName: "Cấp nguồn",
-            timeout: _ackTimeout,
-            commandFunc: token => _testOrchestrator.PowerOnAsync(token),
-            expectedCommandId: G6TCommandId.PowerControl,
-            results: powerResults,
-            progress: null,
-            ct: ct);
-        var ledDetectTask = _ledDetectionService.DetectButtonLedColorsAsync(roi1, buttonRois, _ledDetectTimeout, _ledDetectPollDelay, progress, ct);
+        Task<TestStepResult>? powerTask = null;
+        TestStepResult? powerResult = null;
+        TestStepResult ledDetectResult;
+        try
+        {
+            ledDetectResult = await _ledDetectionService.DetectButtonLedColorsAsync(
+                roi1, buttonRois, _ledDetectTimeout, progress, ct, startPowerOn: () =>
+                {
+                    progress?.Report($"[STEP] Cấp nguồn: gửi frame tới G6T, chờ ACK {_ackTimeout.TotalSeconds:0.#}s");
+                    powerTask = ExecuteCommandStepWithRetryAsync(
+                        stepName: "Cấp nguồn",
+                        timeout: _ackTimeout,
+                        commandFunc: token => _testOrchestrator.PowerOnAsync(token),
+                        expectedCommandId: G6TCommandId.PowerControl,
+                        results: powerResults,
+                        progress: null,
+                        ct: ct);
+                    return powerTask;
+                }).ConfigureAwait(false);
+        }
+        finally
+        {
+            if (powerTask is not null)
+                powerResult = await powerTask.ConfigureAwait(false);
+        }
 
-        await Task.WhenAll(powerTask, ledDetectTask).ConfigureAwait(false);
-
-        var powerResult = await powerTask.ConfigureAwait(false);
-        var ledDetectResult = await ledDetectTask.ConfigureAwait(false);
-
-        var ledTestPassed = powerResult.IsPassed && ledDetectResult.IsPassed;
+        var ledTestPassed = powerResult?.IsPassed == true && ledDetectResult.IsPassed;
         var ledTestMessage = ledTestPassed
             ? "[ACK][PASS] LED Test - ACK G6T PASS, LED ROI PASS"
-            : $"[ACK][FAIL] LED Test - ACK G6T={(powerResult.IsPassed ? "PASS" : "FAIL")}, LED ROI={(ledDetectResult.IsPassed ? "PASS" : "FAIL")}";
+            : $"[ACK][FAIL] LED Test - ACK G6T={(powerResult is null ? "SKIP" : powerResult.IsPassed ? "PASS" : "FAIL")}, LED ROI={(ledDetectResult.IsPassed ? "PASS" : "FAIL")}";
 
         progress?.Report(ledTestMessage);
         results.Add(new TestStepResult
@@ -302,86 +316,15 @@ public class ButtonDeviceTestService : IButtonDeviceTestService
             return results;
         }
 
-        progress?.Report("[STEP] Button Test: gui activate_the_button toi G6T, delay 2s, roi detect ROI3 do blink 1 lan trong 5s");
-        TestStepResult? buttonTestResult = null;
-        const int maxAttempts = 2; // initial + 1 retry
-        for (var attempt = 1; attempt <= maxAttempts; attempt++)
-        {
-            if (attempt > 1)
-            {
-                progress?.Report($"[INFO] Button Test - retry attempt {attempt}");
-            }
+        progress?.Report("[INFO] Calib Set OFF ACK PASS - cho 200ms truoc khi ha servo.");
+        await Task.Delay(200, ct).ConfigureAwait(false);
 
-            var activateResult = await ExecuteCommandStepAsync(
-                stepName: "Activate Button ACK",
-                timeout: _ackTimeout,
-                commandFunc: token => _testOrchestrator.ActivateTheButtonAsync(_ackTimeout, token),
-                expectedCommandId: G6TCommandId.ActivateTheButton,
-                progress: progress,
-                ct: ct).ConfigureAwait(false);
-
-            TestStepResult roi3Result;
-            if (activateResult.IsPassed)
-            {
-                progress?.Report("[STEP] Button Test: delay 2s truoc khi detect ROI3");
-                await Task.Delay(TimeSpan.FromSeconds(2), ct).ConfigureAwait(false);
-
-                roi3Result = await _ledDetectionService.DetectButtonRoi3RedAsync(
-                    roi1,
-                    buttonRois,
-                    TimeSpan.FromSeconds(5),
-                    _ledDetectPollDelay,
-                    progress,
-                    ct).ConfigureAwait(false);
-            }
-            else
-            {
-                roi3Result = new TestStepResult
-                {
-                    StepName = "Button ROI3 Red Detect",
-                    IsPassed = false,
-                    Message = "[ACK][FAIL] Button ROI3 Red Detect - skipped because activate ACK failed",
-                };
-            }
-
-            var passed = activateResult.IsPassed && roi3Result.IsPassed;
-            var buttonTestMessage =
-                $"{activateResult.Message}{Environment.NewLine}" +
-                $"{roi3Result.Message}{Environment.NewLine}" +
-                $"[ACK][{(passed ? "PASS" : "FAIL")}] Button Test - Activate ACK={(activateResult.IsPassed ? "PASS" : "FAIL")}, ROI3 Red={(roi3Result.IsPassed ? "PASS" : "FAIL")}";
-
-            buttonTestResult = new TestStepResult
-            {
-                StepName = "Button Test",
-                IsPassed = passed,
-                Message = buttonTestMessage,
-            };
-            progress?.Report(buttonTestMessage);
-
-            results.Add(buttonTestResult);
-
-            if (buttonTestResult.IsPassed)
-            {
-                break;
-            }
-
-            if (attempt < maxAttempts)
-            {
-                try
-                {
-                    await Task.Delay(150, ct).ConfigureAwait(false);
-                }
-                catch (OperationCanceledException)
-                {
-                    break;
-                }
-            }
-        }
+        var buttonTestResult = await RunButtonTestAsync(roi1, buttonRois, results, progress, ct).ConfigureAwait(false);
 
         // ========================================
         // STEP 13: WDI Test (sau khi Button Test PASS)
         // ========================================
-        if (buttonTestResult != null && buttonTestResult.IsPassed)
+        if (buttonTestResult.IsPassed)
         {
             progress?.Report("[INFO] Button Test PASS: delay 1s truoc khi chay WDI Test.");
             await Task.Delay(1000, ct).ConfigureAwait(false);
@@ -392,6 +335,7 @@ public class ButtonDeviceTestService : IButtonDeviceTestService
 
             if (!wdiResult.IsPassed)
             {
+                wdiFailed = true;
                 progress?.Report("[ACK][FAIL] Dung flow vi WDI Test that bai.");
                 return results;
             }
@@ -412,7 +356,7 @@ public class ButtonDeviceTestService : IButtonDeviceTestService
             // CLEANUP CUOI CUNG: PowerOff, SetCalibPin OFF, UART OFF, Close WDI OFF (no-ack)
             // ALWAYS executes regardless of PASS/FAIL
             // ========================================
-            await SendFinalCleanupNoAckAsync(progress, ct).ConfigureAwait(false);
+            await SendFinalCleanupNoAckAsync(progress, ct, retryPowerOff: wdiFailed).ConfigureAwait(false);
         }
     }
 
@@ -808,83 +752,8 @@ public class ButtonDeviceTestService : IButtonDeviceTestService
             // ========================================
             // Button Test
             // ========================================
-            progress?.Report("[STEP] Button Test: gui activate_the_button toi G6T, delay 2s, roi detect ROI3 do blink 1 lan trong 5s");
-            TestStepResult? buttonTestResult = null;
-            const int maxAttempts = 2;
-            for (var attempt = 1; attempt <= maxAttempts; attempt++)
-            {
-                if (attempt > 1)
-                {
-                    progress?.Report($"[INFO] Button Test - retry attempt {attempt}");
-                }
-
-                var activateResult = await ExecuteCommandStepAsync(
-                    stepName: "Activate Button ACK",
-                    timeout: _ackTimeout,
-                    commandFunc: token => _testOrchestrator.ActivateTheButtonAsync(_ackTimeout, token),
-                    expectedCommandId: G6TCommandId.ActivateTheButton,
-                    progress: progress,
-                    ct: ct).ConfigureAwait(false);
-
-                TestStepResult roi3Result;
-                if (activateResult.IsPassed)
-                {
-                    progress?.Report("[STEP] Button Test: delay 2s truoc khi detect ROI3");
-                    await Task.Delay(TimeSpan.FromSeconds(2), ct).ConfigureAwait(false);
-
-                    roi3Result = await _ledDetectionService.DetectButtonRoi3RedAsync(
-                        roi1,
-                        buttonRois,
-                        TimeSpan.FromSeconds(5),
-                        _ledDetectPollDelay,
-                        progress,
-                        ct).ConfigureAwait(false);
-                }
-                else
-                {
-                    roi3Result = new TestStepResult
-                    {
-                        StepName = "Button ROI3 Red Detect",
-                        IsPassed = false,
-                        Message = "[ACK][FAIL] Button ROI3 Red Detect - skipped because activate ACK failed",
-                    };
-                }
-
-                var passed = activateResult.IsPassed && roi3Result.IsPassed;
-                var buttonTestMessage =
-                    $"{activateResult.Message}{Environment.NewLine}" +
-                    $"{roi3Result.Message}{Environment.NewLine}" +
-                    $"[ACK][{(passed ? "PASS" : "FAIL")}] Button Test - Activate ACK={(activateResult.IsPassed ? "PASS" : "FAIL")}, ROI3 Red={(roi3Result.IsPassed ? "PASS" : "FAIL")}";
-
-                buttonTestResult = new TestStepResult
-                {
-                    StepName = "Button Test",
-                    IsPassed = passed,
-                    Message = buttonTestMessage,
-                };
-                progress?.Report(buttonTestMessage);
-
-                results.Add(buttonTestResult);
-
-                if (buttonTestResult.IsPassed)
-                {
-                    break;
-                }
-
-                if (attempt < maxAttempts)
-                {
-                    try
-                    {
-                        await Task.Delay(150, ct).ConfigureAwait(false);
-                    }
-                    catch (OperationCanceledException)
-                    {
-                        break;
-                    }
-                }
-            }
-
-            if (buttonTestResult is null || !buttonTestResult.IsPassed)
+            var buttonTestResult = await RunButtonTestAsync(roi1, buttonRois, results, progress, ct).ConfigureAwait(false);
+            if (!buttonTestResult.IsPassed)
             {
                 progress?.Report("[STEP] Button Test FAIL.");
                 return results;
@@ -995,9 +864,10 @@ public class ButtonDeviceTestService : IButtonDeviceTestService
 
     /// <summary>
     /// Send final cleanup commands WITH ACK at the end of test sequence.
-    /// PowerOff -> SetCalibPin OFF -> UART OFF
+    /// PowerOff -> SetCalibPin OFF -> UART OFF -> WDI OFF
     /// </summary>
-    private async Task SendFinalCleanupNoAckAsync(IProgress<string>? progress, CancellationToken ct)
+    private async Task SendFinalCleanupNoAckAsync(
+        IProgress<string>? progress, CancellationToken ct, bool retryPowerOff = false)
     {
         try
         {
@@ -1005,22 +875,37 @@ public class ButtonDeviceTestService : IButtonDeviceTestService
 
             var cleanupTimeout = TimeSpan.FromSeconds(2);
 
-            // PowerOff with ACK
-            progress?.Report($"[CLEANUP] Gui lenh PowerOff, cho ACK {cleanupTimeout.TotalSeconds}s");
-            try
+            var maxPowerOffAttempts = retryPowerOff ? 2 : 1;
+            var powerOffConfirmed = false;
+            for (var attempt = 1; attempt <= maxPowerOffAttempts && !powerOffConfirmed; attempt++)
             {
-                using var cts = new CancellationTokenSource(cleanupTimeout);
-                var powerOffResult = await _testOrchestrator.PowerOffAsync(cts.Token).ConfigureAwait(false);
-                var powerStatus = powerOffResult.IsSuccess ? "PASS" : "FAIL";
-                progress?.Report($"[CLEANUP][{powerStatus}] PowerOff - Command={powerOffResult.CommandId}, Status={powerOffResult.Status}");
+                if (attempt > 1)
+                    await Task.Delay(200).ConfigureAwait(false);
+
+                progress?.Report($"[CLEANUP] Gui lenh PowerOff (0x01 00), lan {attempt}/{maxPowerOffAttempts}, cho ACK {cleanupTimeout.TotalSeconds}s");
+                try
+                {
+                    using var cts = new CancellationTokenSource(cleanupTimeout);
+                    var powerOffResult = await _testOrchestrator.PowerOffAsync(cts.Token).ConfigureAwait(false);
+                    progress?.Report($"[TX][G6T] {ToHex(powerOffResult.TxFrame)}");
+                    progress?.Report($"[RX][G6T] {ToHex(powerOffResult.RxFrame)}");
+                    powerOffConfirmed = powerOffResult.IsSuccess && powerOffResult.CommandId == G6TCommandId.PowerControl;
+                    var powerStatus = powerOffConfirmed ? "PASS" : "FAIL";
+                    progress?.Report($"[CLEANUP][{powerStatus}] PowerOff - Command={powerOffResult.CommandId}, Status={powerOffResult.Status}");
+                }
+                catch (OperationCanceledException)
+                {
+                    progress?.Report($"[CLEANUP][FAIL] PowerOff - timeout {cleanupTimeout.TotalSeconds}s");
+                }
+                catch (Exception ex)
+                {
+                    progress?.Report($"[CLEANUP][FAIL] PowerOff - {ex.Message}");
+                }
             }
-            catch (OperationCanceledException)
+
+            if (!powerOffConfirmed)
             {
-                progress?.Report($"[CLEANUP][FAIL] PowerOff - timeout {cleanupTimeout.TotalSeconds}s");
-            }
-            catch (Exception ex)
-            {
-                progress?.Report($"[CLEANUP][FAIL] PowerOff - {ex.Message}");
+                progress?.Report("[WARN] Chua nhan ACK PowerOff hop le. Chua xac nhan nguon DUT da tat.");
             }
 
             // SetCalibPin OFF with ACK
@@ -1089,6 +974,96 @@ public class ButtonDeviceTestService : IButtonDeviceTestService
             progress?.Report($"[WARN] Loi khi gui lenh cleanup: {ex.Message}");
             _logger.LogWarning(ex, "Failed to send final cleanup commands");
             // Don't throw - this is cleanup, we want to return results anyway
+        }
+    }
+
+    private async Task<TestStepResult> RunButtonTestAsync(
+        RoiRegion roi1,
+        IReadOnlyList<RoiRegion>? buttonRois,
+        List<TestStepResult> results,
+        IProgress<string>? progress,
+        CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        progress?.Report($"[STEP] Button Test - ha servo va cho ROI3 nhay do trong {ButtonBlinkTimeout.TotalSeconds:0.#}s.");
+        var frameLog = new List<string>();
+        using var observationStop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var firstBlink = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var blinkCountTask = _ledDetectionService.CountButtonRoi3RedBlinksAsync(
+            roi1, buttonRois, observationStop.Token, onBlink: _ => firstBlink.TrySetResult());
+
+        bool pressAck;
+        bool releaseAck;
+        try
+        {
+            observationStop.CancelAfter(ButtonBlinkTimeout);
+            pressAck = await SendServoAsync(pressed: true, observationStop.Token).ConfigureAwait(false);
+            if (pressAck)
+                await Task.WhenAny(firstBlink.Task, blinkCountTask).ConfigureAwait(false);
+        }
+        finally
+        {
+            observationStop.Cancel();
+            // Give the release command its own ACK deadline after a failure, timeout or cancellation.
+            releaseAck = await SendServoAsync(pressed: false, CancellationToken.None).ConfigureAwait(false);
+        }
+
+        var blinkCount = await blinkCountTask.ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
+        var blinkSummary = blinkCount.HasValue ? $"{blinkCount.Value} lan" : "N/A (khong co khung ROI3 hop le)";
+        var passed = pressAck && releaseAck && blinkCount >= 1;
+        var summary = $"Servo Down ACK={(pressAck ? "PASS" : "FAIL")}, Servo Up ACK={(releaseAck ? "PASS" : "FAIL")}, " +
+            $"ROI3 Red Blink={blinkSummary} (timeout {ButtonBlinkTimeout.TotalSeconds:0.#}s)";
+        var verdict = $"[ACK][{(passed ? "PASS" : "FAIL")}] Button Test - {summary}";
+        frameLog.Add(verdict);
+        var message = string.Join(Environment.NewLine, frameLog);
+        progress?.Report(verdict);
+        try
+        {
+            _testLogService?.LogMessage(message);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            progress?.Report($"[WARN] Button Test - loi ghi file log: {ex.Message}");
+        }
+
+        var result = new TestStepResult { StepName = "Button Test", IsPassed = passed, Message = message };
+        results.Add(result);
+        return result;
+
+        async Task<bool> SendServoAsync(bool pressed, CancellationToken token)
+        {
+            var action = pressed ? "Down" : "Up";
+            using var ackDeadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+            ackDeadline.CancelAfter(ButtonServoAckTimeout);
+            try
+            {
+                var response = await _g6tAdapter.SetButtonServoAsync(
+                    pressed, ackDeadline.Token, onDiagnostic: pressed ? ReportServoLine : null).ConfigureAwait(false);
+                ackDeadline.Token.ThrowIfCancellationRequested();
+                ReportServoLine($"[TX][G6T] {ToHex(response.TxFrame)}");
+                ReportServoLine($"[RX][G6T] {ToHex(response.RxFrame)}");
+                var success = response.IsSuccess && response.CommandId == G6TCommandId.RelayOutput;
+                ReportServoLine($"[ACK][{(success ? "PASS" : "FAIL")}] Servo {action} - Status=0x{(byte)response.Status:X2}");
+                return success;
+            }
+            catch (OperationCanceledException) when (!token.IsCancellationRequested && ackDeadline.IsCancellationRequested)
+            {
+                ReportServoLine($"[ACK][FAIL] Servo {action} - timeout {ButtonServoAckTimeout.TotalSeconds:0.#}s");
+                return false;
+            }
+            catch (Exception ex) when (ex is OperationCanceledException or HardwareException or IOException or
+                InvalidOperationException or TimeoutException or UnauthorizedAccessException)
+            {
+                ReportServoLine($"[ACK][FAIL] Servo {action} - {ex.Message}");
+                return false;
+            }
+        }
+
+        void ReportServoLine(string line)
+        {
+            frameLog.Add(line);
+            progress?.Report(line);
         }
     }
 
@@ -1348,50 +1323,33 @@ public class ButtonDeviceTestService : IButtonDeviceTestService
     {
         try
         {
-            // Step 1: Send Close WDI ON command
-            progress?.Report("[STEP] WDI Test - Buoc 1: gui Close WDI ON (0x04 01) toi G6T.");
-            var closeWdiOnResponse = await _testOrchestrator.SetWdiAsync(true, ct).ConfigureAwait(false);
-            
-            var txHex = ToHex(closeWdiOnResponse.TxFrame);
-            var rxHex = ToHex(closeWdiOnResponse.RxFrame);
-            
-            progress?.Report($"[TX][G6T] {txHex}");
-            progress?.Report($"[RX][G6T] {rxHex}");
-            
-            if (!closeWdiOnResponse.IsSuccess)
-            {
-                var message = $"[ACK][FAIL] WDI Test - Close WDI ON fail, Status=0x{(byte)closeWdiOnResponse.Status:X2}";
-                progress?.Report(message);
-                
-                // Ghi log vào file
-                _testLogService?.LogWdiTest(txHex, rxHex, isPassed: false);
-                
-                return new TestStepResult
-                {
-                    StepName = "WDI Test",
-                    IsPassed = false,
-                    Message = message,
-                };
-            }
-            
-            progress?.Report("[INFO] WDI Test - Close WDI ON thanh cong, bat dau detect 3 LED blink.");
-
-            // Step 2: Detect 3 LEDs (Red, Green, Yellow) blink - giống LED Test
-            progress?.Report("[STEP] WDI Test - Buoc 2: detect 3 LED (Red, Green, Yellow) blink 1 lan trong 5s.");
+            progress?.Report("[STEP] WDI Test - lay anh nen truoc khi gui Close WDI ON (0x04 01).");
             progress?.Report("[ROI1][RESET]");
-            
-            // Sử dụng lại logic LED Test để detect blink
-            var ledBlinkResult = await _ledDetectionService.DetectButtonLedColorsAsync(
+            var txHex = string.Empty;
+            var rxHex = string.Empty;
+            var ledBlinkResult = await _ledDetectionService.DetectButtonWdiLedColorsAsync(
                 roi1,
                 buttonRois,
                 timeout: TimeSpan.FromSeconds(5),
-                pollDelay: _ledDetectPollDelay,
+                startWdi: async () =>
+                {
+                    var response = await _testOrchestrator.SetWdiAsync(true, ct).ConfigureAwait(false);
+                    txHex = ToHex(response.TxFrame);
+                    rxHex = ToHex(response.RxFrame);
+                    progress?.Report($"[TX][G6T] {txHex}");
+                    progress?.Report($"[RX][G6T] {rxHex}");
+                    if (response.IsSuccess)
+                        progress?.Report("[INFO] WDI - ACK PASS, detect ROI1 xanh duong, ROI2 vang, ROI3 do va 3 khung tat lien tiep.");
+                    else
+                        progress?.Report($"[INFO] WDI - Close WDI ON Status=0x{(byte)response.Status:X2}.");
+                    return response.IsSuccess;
+                },
                 progress: progress,
                 ct: ct).ConfigureAwait(false);
 
             if (ledBlinkResult.IsPassed)
             {
-                var message = "[ACK][PASS] WDI Test - Close WDI ON thanh cong va detect 3 LED blink.";
+                var message = $"[ACK][PASS] WDI Test - Close WDI ON ACK PASS. {ledBlinkResult.Message}";
                 progress?.Report(message);
                 
                 // Ghi log vào file - PASS
@@ -1450,10 +1408,9 @@ public class ButtonDeviceTestService : IButtonDeviceTestService
             // Always send Close WDI OFF after test (regardless of pass/fail)
             try
             {
-                progress?.Report("[INFO] WDI Test cleanup: gui Close WDI OFF (0x04 00).");
-                await Task.Delay(500, ct).ConfigureAwait(false);
-                
-                var closeWdiOffResponse = await _testOrchestrator.SetWdiAsync(false, ct).ConfigureAwait(false);
+                progress?.Report("[INFO] WDI Test cleanup: gui Close WDI OFF (0x04 00), cho ACK toi da 2s.");
+                using var cleanupCts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+                var closeWdiOffResponse = await _testOrchestrator.SetWdiAsync(false, cleanupCts.Token).ConfigureAwait(false);
                 progress?.Report($"[TX][G6T] {ToHex(closeWdiOffResponse.TxFrame)}");
                 progress?.Report($"[RX][G6T] {ToHex(closeWdiOffResponse.RxFrame)}");
                 

@@ -178,7 +178,7 @@ public class SerialPortWrapper : ISerialPortWrapper
         }
     }
 
-    public async Task<byte[]> ReceiveAsync(CancellationToken ct = default)
+    public async Task<byte[]> ReceiveAsync(CancellationToken ct = default, Action<byte[]>? onIncompleteFrame = null)
     {
         var port = _port ?? throw new InvalidOperationException("Serial port chưa được khởi tạo.");
         if (!port.IsOpen)
@@ -186,11 +186,11 @@ public class SerialPortWrapper : ISerialPortWrapper
             throw new HardwareException($"SerialPort {port.PortName} disconnected");
         }
 
+        var buffer = new byte[ResponseLength];
+        var offset = 0;
         await _ioLock.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            var buffer = new byte[ResponseLength];
-            var offset = 0;
             while (offset < ResponseLength)
             {
                 ct.ThrowIfCancellationRequested();
@@ -218,6 +218,8 @@ public class SerialPortWrapper : ISerialPortWrapper
         finally
         {
             _ioLock.Release();
+            if (offset > 0 && offset < buffer.Length)
+                onIncompleteFrame?.Invoke(buffer[..offset]);
         }
     }
 

@@ -7,6 +7,8 @@ public sealed class LedColorThresholdSettings
 
 public sealed class LedColorThresholdProfile
 {
+    public PowerOnLedSettings PowerOn { get; set; } = new();
+    public ButtonLedSettings ButtonLedTest { get; set; } = new();
     public LedColorRule Red { get; set; } = LedColorThresholdDefaults.Red;
     public LedColorRule Green { get; set; } = LedColorThresholdDefaults.Green;
     public LedColorRule Blue { get; set; } = LedColorThresholdDefaults.Blue;
@@ -18,6 +20,62 @@ public sealed class LedColorThresholdProfile
     public bool IsBlue(int red, int green, int blue) => Blue.Matches(red, green, blue);
     public bool IsYellow(int red, int green, int blue) => Yellow.Matches(red, green, blue);
     public bool IsOrange(int red, int green, int blue) => Orange.Matches(red, green, blue);
+}
+
+public sealed record ButtonLedSettings
+{
+    public bool UseOffBaseline { get; init; } = true;
+    public bool SaveRoi2DebugImages { get; init; }
+    public int OffMaxChannel { get; init; } = 100;
+    public int BrightnessDelta { get; init; } = 20;
+    public int? OffBrightnessDelta { get; init; }
+    public int MaxOffBrightPixels { get; init; } = 0;
+    public int MinColorPixels { get; init; } = 5;
+    public double MinColorRatio { get; init; } = 0.04;
+    public LedReflectionFilterSettings BlueReflectionFilter { get; init; } = new();
+    public LedReflectionFilterSettings RedReflectionFilter { get; init; } = new();
+    public YellowCoreDetectionSettings YellowCoreDetection { get; init; } = new();
+}
+
+public sealed record YellowCoreDetectionSettings
+{
+    public bool Enabled { get; init; }
+    public int CoreMinChannel { get; init; } = 180;
+    public int CorePeakDrop { get; init; } = 20;
+    public int MinCorePixels { get; init; } = 5;
+    public int ColorRingWidthPixels { get; init; } = 4;
+    public int MinClusterPixels { get; init; } = 10;
+    public double MinClusterRingAreaRatio { get; init; } = 0.1;
+    public int MinYellowRingPixels { get; init; } = 10;
+    public double MinYellowRingRatio { get; init; } = 0.6;
+}
+
+public sealed record LedReflectionFilterSettings
+{
+    public bool Enabled { get; init; }
+    public int MinClusterPixels { get; init; } = 20;
+    public double MinClusterAreaRatio { get; init; } = 0.04;
+    // Older configs use MinClusterAreaRatio as the fallback ratio, now measured on the ring.
+    public double? MinClusterRingAreaRatio { get; init; }
+    public int CoreMinChannel { get; init; } = 220;
+    public int MinCorePixels { get; init; } = 5;
+    public int CorePeakDrop { get; init; } = 10;
+    public int ColorRingWidthPixels { get; init; } = 3;
+    public int MinColorRingPixels { get; init; } = 5;
+    public double MinColorRingRatio { get; init; } = 0.6;
+    public int MinSurroundPixels { get; init; } = 10;
+    public int SurroundMarginPixels { get; init; } = 3;
+    public double MinCoreContrast { get; init; } = 25;
+}
+
+public sealed record PowerOnLedSettings
+{
+    public int ConfirmFrames { get; init; } = 2;
+    public int MinOnPixels { get; init; } = 5;
+    public int MaxOffPixels { get; init; } = 0;
+    public int? MaxRedOffPixels { get; init; }
+    public int PresenceMinChannel { get; init; } = 70;
+    public int PresenceMinColorDifference { get; init; } = 25;
 }
 
 public sealed class LedColorRule

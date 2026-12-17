@@ -3,6 +3,14 @@
   "WorkspaceRootPath": "D:\\EMIC\\Jig\\FCT_Roof\\FCT-G6T-open-V3\\",
   "Documents": [
     {
+      "AbsoluteMoniker": "D:0:0:{D0CEDBA4-F425-5CD6-FC5B-48F33534355E}|HardwareTestApp\\HardwareTestApp.csproj|D:\\EMIC\\Jig\\FCT_Roof\\FCT-G6T-open-V3\\hardwaretestapp\\src\\presentation\\controls\\camerapreviewcontrol.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}|Form",
+      "RelativeMoniker": "D:0:0:{D0CEDBA4-F425-5CD6-FC5B-48F33534355E}|HardwareTestApp\\HardwareTestApp.csproj|solutionrelative:hardwaretestapp\\src\\presentation\\controls\\camerapreviewcontrol.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}|Form"
+    },
+    {
+      "AbsoluteMoniker": "D:0:0:{D0CEDBA4-F425-5CD6-FC5B-48F33534355E}|HardwareTestApp\\HardwareTestApp.csproj|d:\\emic\\jig\\fct_roof\\fct-g6t-open-v3\\hardwaretestapp\\hardwaretestapp.csproj||{FA3CD31E-987B-443A-9B81-186104E8DAC1}|",
+      "RelativeMoniker": "D:0:0:{D0CEDBA4-F425-5CD6-FC5B-48F33534355E}|HardwareTestApp\\HardwareTestApp.csproj|solutionrelative:hardwaretestapp\\hardwaretestapp.csproj||{FA3CD31E-987B-443A-9B81-186104E8DAC1}|"
+    },
+    {
       "AbsoluteMoniker": "D:0:0:{D0CEDBA4-F425-5CD6-FC5B-48F33534355E}|HardwareTestApp\\HardwareTestApp.csproj|d:\\emic\\jig\\fct_roof\\fct-g6t-open-v3\\hardwaretestapp\\config\\bell-wifi-config.json||{90A6B3A7-C1A3-4009-A288-E2FF89E96FA0}",
       "RelativeMoniker": "D:0:0:{D0CEDBA4-F425-5CD6-FC5B-48F33534355E}|HardwareTestApp\\HardwareTestApp.csproj|solutionrelative:hardwaretestapp\\config\\bell-wifi-config.json||{90A6B3A7-C1A3-4009-A288-E2FF89E96FA0}"
     },
@@ -17,14 +25,6 @@
     {
       "AbsoluteMoniker": "D:0:0:{D0CEDBA4-F425-5CD6-FC5B-48F33534355E}|HardwareTestApp\\HardwareTestApp.csproj|d:\\emic\\jig\\fct_roof\\fct-g6t-open-v3\\hardwaretestapp\\src\\application\\interfaces\\bitmapframereadyeventargs.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}",
       "RelativeMoniker": "D:0:0:{D0CEDBA4-F425-5CD6-FC5B-48F33534355E}|HardwareTestApp\\HardwareTestApp.csproj|solutionrelative:hardwaretestapp\\src\\application\\interfaces\\bitmapframereadyeventargs.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}"
-    },
-    {
-      "AbsoluteMoniker": "D:0:0:{D0CEDBA4-F425-5CD6-FC5B-48F33534355E}|HardwareTestApp\\HardwareTestApp.csproj|D:\\EMIC\\Jig\\FCT_Roof\\FCT-G6T-open-V3\\hardwaretestapp\\src\\presentation\\controls\\camerapreviewcontrol.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}|Form",
-      "RelativeMoniker": "D:0:0:{D0CEDBA4-F425-5CD6-FC5B-48F33534355E}|HardwareTestApp\\HardwareTestApp.csproj|solutionrelative:hardwaretestapp\\src\\presentation\\controls\\camerapreviewcontrol.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}|Form"
-    },
-    {
-      "AbsoluteMoniker": "D:0:0:{D0CEDBA4-F425-5CD6-FC5B-48F33534355E}|HardwareTestApp\\HardwareTestApp.csproj|d:\\emic\\jig\\fct_roof\\fct-g6t-open-v3\\hardwaretestapp\\hardwaretestapp.csproj||{FA3CD31E-987B-443A-9B81-186104E8DAC1}|",
-      "RelativeMoniker": "D:0:0:{D0CEDBA4-F425-5CD6-FC5B-48F33534355E}|HardwareTestApp\\HardwareTestApp.csproj|solutionrelative:hardwaretestapp\\hardwaretestapp.csproj||{FA3CD31E-987B-443A-9B81-186104E8DAC1}|"
     },
     {
       "AbsoluteMoniker": "D:0:0:{D0CEDBA4-F425-5CD6-FC5B-48F33534355E}|HardwareTestApp\\HardwareTestApp.csproj|d:\\emic\\jig\\fct_roof\\fct-g6t-open-v3\\hardwaretestapp\\program.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}",
@@ -230,7 +230,7 @@
       "DocumentGroups": [
         {
           "DockedHeight": 274,
-          "SelectedChildIndex": 12,
+          "SelectedChildIndex": 13,
           "Children": [
             {
               "$type": "Bookmark",
@@ -262,20 +262,7 @@
             },
             {
               "$type": "Document",
-              "DocumentIndex": 1,
-              "Title": "BellDeviceTestService.cs",
-              "DocumentMoniker": "D:\\EMIC\\Jig\\FCT_Roof\\FCT-G6T-open-V3\\HardwareTestApp\\src\\Application\\Services\\BellDeviceTestService.cs",
-              "RelativeDocumentMoniker": "HardwareTestApp\\src\\Application\\Services\\BellDeviceTestService.cs",
-              "ToolTip": "D:\\EMIC\\Jig\\FCT_Roof\\FCT-G6T-open-V3\\HardwareTestApp\\src\\Application\\Services\\BellDeviceTestService.cs",
-              "RelativeToolTip": "HardwareTestApp\\src\\Application\\Services\\BellDeviceTestService.cs",
-              "ViewState": "AgIAAFwAAAAAAAAAAAAmwAAAAAAAAAAAAAAAAA==",
-              "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000738|",
-              "WhenOpened": "2026-12-04T06:27:19.678Z",
-              "EditorCaption": ""
-            },
-            {
-              "$type": "Document",
-              "DocumentIndex": 3,
+              "DocumentIndex": 5,
               "Title": "BitmapFrameReadyEventArgs.cs",
               "DocumentMoniker": "D:\\EMIC\\Jig\\FCT_Roof\\FCT-G6T-open-V3\\HardwareTestApp\\src\\Application\\Interfaces\\BitmapFrameReadyEventArgs.cs",
               "RelativeDocumentMoniker": "HardwareTestApp\\src\\Application\\Interfaces\\BitmapFrameReadyEventArgs.cs",
@@ -323,20 +310,56 @@
             },
             {
               "$type": "Document",
+              "DocumentIndex": 1,
+              "Title": "HardwareTestApp.csproj",
+              "DocumentMoniker": "D:\\EMIC\\Jig\\FCT_Roof\\FCT-G6T-open-V3\\HardwareTestApp\\HardwareTestApp.csproj",
+              "RelativeDocumentMoniker": "HardwareTestApp\\HardwareTestApp.csproj",
+              "ToolTip": "D:\\EMIC\\Jig\\FCT_Roof\\FCT-G6T-open-V3\\HardwareTestApp\\HardwareTestApp.csproj",
+              "RelativeToolTip": "HardwareTestApp\\HardwareTestApp.csproj",
+              "ViewState": "AgIAAAAAAAAAAAAAAAAAABEAAAA6AAAAAAAAAA==",
+              "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000758|",
+              "WhenOpened": "2026-04-18T02:20:49.083Z",
+              "EditorCaption": ""
+            },
+            {
+              "$type": "Document",
+              "DocumentIndex": 3,
+              "Title": "BellDeviceTestService.cs",
+              "DocumentMoniker": "D:\\EMIC\\Jig\\FCT_Roof\\FCT-G6T-open-V3\\HardwareTestApp\\src\\Application\\Services\\BellDeviceTestService.cs",
+              "RelativeDocumentMoniker": "HardwareTestApp\\src\\Application\\Services\\BellDeviceTestService.cs",
+              "ToolTip": "D:\\EMIC\\Jig\\FCT_Roof\\FCT-G6T-open-V3\\HardwareTestApp\\src\\Application\\Services\\BellDeviceTestService.cs",
+              "RelativeToolTip": "HardwareTestApp\\src\\Application\\Services\\BellDeviceTestService.cs",
+              "ViewState": "AgIAAFwAAAAAAAAAAAAmwAAAAAAAAAAAAAAAAA==",
+              "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000738|",
+              "WhenOpened": "2026-12-04T06:27:19.678Z"
+            },
+            {
+              "$type": "Document",
               "DocumentIndex": 0,
+              "Title": "CameraPreviewControl.cs [Design]",
+              "DocumentMoniker": "D:\\EMIC\\Jig\\FCT_Roof\\FCT-G6T-open-V3\\HardwareTestApp\\src\\Presentation\\Controls\\CameraPreviewControl.cs",
+              "RelativeDocumentMoniker": "HardwareTestApp\\src\\Presentation\\Controls\\CameraPreviewControl.cs",
+              "ToolTip": "D:\\EMIC\\Jig\\FCT_Roof\\FCT-G6T-open-V3\\HardwareTestApp\\src\\Presentation\\Controls\\CameraPreviewControl.cs [Design]",
+              "RelativeToolTip": "HardwareTestApp\\src\\Presentation\\Controls\\CameraPreviewControl.cs [Design]",
+              "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000738|",
+              "WhenOpened": "2026-04-19T03:40:57.476Z",
+              "EditorCaption": " [Design]"
+            },
+            {
+              "$type": "Document",
+              "DocumentIndex": 2,
               "Title": "bell-wifi-config.json",
               "DocumentMoniker": "D:\\EMIC\\Jig\\FCT_Roof\\FCT-G6T-open-V3\\HardwareTestApp\\config\\bell-wifi-config.json",
               "RelativeDocumentMoniker": "HardwareTestApp\\config\\bell-wifi-config.json",
               "ToolTip": "D:\\EMIC\\Jig\\FCT_Roof\\FCT-G6T-open-V3\\HardwareTestApp\\config\\bell-wifi-config.json",
               "RelativeToolTip": "HardwareTestApp\\config\\bell-wifi-config.json",
-              "ViewState": "AgIAAIkAAAAAAAAAAAAgwKkAAAAAAAAAAAAAAA==",
+              "ViewState": "AgIAAIkAAAAAAAAAAAAgwJkAAAAxAAAAAAAAAA==",
               "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.001642|",
-              "WhenOpened": "2026-12-01T02:03:51.827Z",
-              "EditorCaption": ""
+              "WhenOpened": "2026-12-01T02:03:51.827Z"
             },
             {
               "$type": "Document",
-              "DocumentIndex": 2,
+              "DocumentIndex": 4,
               "Title": "ButtonDeviceTestService.cs",
               "DocumentMoniker": "D:\\EMIC\\Jig\\FCT_Roof\\FCT-G6T-open-V3\\HardwareTestApp\\src\\Application\\Services\\ButtonDeviceTestService.cs",
               "RelativeDocumentMoniker": "HardwareTestApp\\src\\Application\\Services\\ButtonDeviceTestService.cs",
@@ -372,18 +395,6 @@
             },
             {
               "$type": "Document",
-              "DocumentIndex": 5,
-              "Title": "HardwareTestApp.csproj",
-              "DocumentMoniker": "D:\\EMIC\\Jig\\FCT_Roof\\FCT-G6T-open-V3\\HardwareTestApp\\HardwareTestApp.csproj",
-              "RelativeDocumentMoniker": "HardwareTestApp\\HardwareTestApp.csproj",
-              "ToolTip": "D:\\EMIC\\Jig\\FCT_Roof\\FCT-G6T-open-V3\\HardwareTestApp\\HardwareTestApp.csproj",
-              "RelativeToolTip": "HardwareTestApp\\HardwareTestApp.csproj",
-              "ViewState": "AgIAAAAAAAAAAAAAAAAhwD0AAAAAAAAAAAAAAA==",
-              "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000758|",
-              "WhenOpened": "2026-04-18T02:20:49.083Z"
-            },
-            {
-              "$type": "Document",
               "DocumentIndex": 7,
               "Title": "Address_log.json",
               "DocumentMoniker": "D:\\EMIC\\Jig\\FCT_Roof\\FCT-G6T-open-V3\\HardwareTestApp\\Address_log.json",
@@ -393,18 +404,6 @@
               "ViewState": "AgIAAAAAAAAAAAAAAAAAABoAAAAaAAAAAAAAAA==",
               "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.001642|",
               "WhenOpened": "2026-05-14T06:48:43.239Z"
-            },
-            {
-              "$type": "Document",
-              "DocumentIndex": 4,
-              "Title": "CameraPreviewControl.cs [Design]",
-              "DocumentMoniker": "D:\\EMIC\\Jig\\FCT_Roof\\FCT-G6T-open-V3\\HardwareTestApp\\src\\Presentation\\Controls\\CameraPreviewControl.cs",
-              "RelativeDocumentMoniker": "HardwareTestApp\\src\\Presentation\\Controls\\CameraPreviewControl.cs",
-              "ToolTip": "D:\\EMIC\\Jig\\FCT_Roof\\FCT-G6T-open-V3\\HardwareTestApp\\src\\Presentation\\Controls\\CameraPreviewControl.cs [Design]",
-              "RelativeToolTip": "HardwareTestApp\\src\\Presentation\\Controls\\CameraPreviewControl.cs [Design]",
-              "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000738|",
-              "WhenOpened": "2026-04-19T03:40:57.476Z",
-              "EditorCaption": " [Design]"
             },
             {
               "$type": "Document",
@@ -516,17 +515,6 @@
             },
             {
               "$type": "Document",
-              "DocumentIndex": 20,
-              "Title": "Mainform.cs [Design]",
-              "DocumentMoniker": "D:\\EMIC\\Jig\\FCT_Roof\\FCT-G6T-open-V3\\HardwareTestApp\\src\\Presentation\\Forms\\Mainform.cs",
-              "RelativeDocumentMoniker": "HardwareTestApp\\src\\Presentation\\Forms\\Mainform.cs",
-              "ToolTip": "D:\\New folder\\FCT-G6T-Open\\V3\\FCT-G6T-open-V3\\HardwareTestApp\\src\\Presentation\\Forms\\Mainform.cs [Design]",
-              "RelativeToolTip": "..\\..\\..\\..\\New folder\\FCT-G6T-Open\\V3\\FCT-G6T-open-V3\\HardwareTestApp\\src\\Presentation\\Forms\\Mainform.cs [Design]",
-              "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000738|",
-              "WhenOpened": "2026-04-20T01:31:43.467Z"
-            },
-            {
-              "$type": "Document",
               "DocumentIndex": 21,
               "Title": "Mainform.cs",
               "DocumentMoniker": "D:\\EMIC\\Jig\\FCT_Roof\\FCT-G6T-open-V3\\HardwareTestApp\\src\\Presentation\\Forms\\Mainform.cs",
@@ -535,7 +523,8 @@
               "RelativeToolTip": "HardwareTestApp\\src\\Presentation\\Forms\\Mainform.cs",
               "ViewState": "AgIAADQCAAAAAAAAAAAUwEICAAAMAAAAAAAAAA==",
               "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000738|",
-              "WhenOpened": "2026-04-18T02:24:59.68Z"
+              "WhenOpened": "2026-04-18T02:24:59.68Z",
+              "EditorCaption": ""
             },
             {
               "$type": "Document",
@@ -828,7 +817,8 @@
               "RelativeToolTip": "HardwareTestApp\\src\\Presentation\\Controls\\CameraPreviewControl.cs",
               "ViewState": "AgIAAG8AAAAAAAAAAIBJwAcAAAAVAAAAAAAAAA==",
               "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000738|",
-              "WhenOpened": "2026-04-18T04:38:48.166Z"
+              "WhenOpened": "2026-04-18T04:38:48.166Z",
+              "EditorCaption": ""
             },
             {
               "$type": "Document",
@@ -841,16 +831,6 @@
               "ViewState": "AgIAAAAAAAAAAAAAAAAAAA4AAAAvAAAAAAAAAA==",
               "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000738|",
               "WhenOpened": "2026-04-18T04:38:00.455Z"
-            },
-            {
-              "$type": "Document",
-              "DocumentIndex": 39,
-              "Title": "CameraPreviewControl.cs [Design]",
-              "DocumentMoniker": "D:\\EMIC\\Jig\\FCT_Roof\\FCT-G6T-open-V3\\HardwareTestApp\\src\\Presentation\\Controls\\CameraPreviewControl.cs",
-              "RelativeDocumentMoniker": "HardwareTestApp\\src\\Presentation\\Controls\\CameraPreviewControl.cs",
-              "ToolTip": "E:\\Work\\C#\\New folder\\.vs\\HardwareTestApp\\HardwareTestApp\\src\\Presentation\\Controls\\CameraPreviewControl.cs [Design]",
-              "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000738|",
-              "WhenOpened": "2026-04-18T16:38:08.343Z"
             },
             {
               "$type": "Document",
@@ -923,6 +903,28 @@
               "ViewState": "AgIAAAMAAAAAAAAAAABBwAQAAAAAAAAAAAAAAA==",
               "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.001818|",
               "WhenOpened": "2026-04-18T16:32:29.528Z"
+            },
+            {
+              "$type": "Document",
+              "DocumentIndex": 20,
+              "Title": "Mainform.cs [Design]",
+              "DocumentMoniker": "D:\\EMIC\\Jig\\FCT_Roof\\FCT-G6T-open-V3\\HardwareTestApp\\src\\Presentation\\Forms\\Mainform.cs",
+              "RelativeDocumentMoniker": "HardwareTestApp\\src\\Presentation\\Forms\\Mainform.cs",
+              "ToolTip": "D:\\EMIC\\Jig\\FCT_Roof\\FCT-G6T-open-V3\\HardwareTestApp\\src\\Presentation\\Forms\\Mainform.cs [Design]",
+              "RelativeToolTip": "HardwareTestApp\\src\\Presentation\\Forms\\Mainform.cs [Design]",
+              "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000738|",
+              "WhenOpened": "2026-04-20T01:31:43.467Z",
+              "EditorCaption": " [Design]"
+            },
+            {
+              "$type": "Document",
+              "DocumentIndex": 39,
+              "Title": "CameraPreviewControl.cs [Design]",
+              "DocumentMoniker": "D:\\EMIC\\Jig\\FCT_Roof\\FCT-G6T-open-V3\\HardwareTestApp\\src\\Presentation\\Controls\\CameraPreviewControl.cs",
+              "RelativeDocumentMoniker": "HardwareTestApp\\src\\Presentation\\Controls\\CameraPreviewControl.cs",
+              "ToolTip": "E:\\Work\\C#\\New folder\\.vs\\HardwareTestApp\\HardwareTestApp\\src\\Presentation\\Controls\\CameraPreviewControl.cs [Design]",
+              "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000738|",
+              "WhenOpened": "2026-04-18T16:38:08.343Z"
             }
           ]
         }

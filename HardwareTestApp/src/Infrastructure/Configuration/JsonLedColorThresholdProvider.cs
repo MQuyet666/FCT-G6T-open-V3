@@ -95,6 +95,8 @@ public sealed class JsonLedColorThresholdProvider : ILedColorThresholdProvider
     private static LedColorThresholdProfile NormalizeProfile(LedColorThresholdProfile? profile)
     {
         profile ??= LedColorThresholdDefaults.CreateProfile();
+        profile.PowerOn ??= new PowerOnLedSettings();
+        profile.ButtonLedTest ??= new ButtonLedSettings();
         profile.Red ??= LedColorThresholdDefaults.Red;
         profile.Green ??= LedColorThresholdDefaults.Green;
         profile.Blue ??= LedColorThresholdDefaults.Blue;
@@ -107,6 +109,8 @@ public sealed class JsonLedColorThresholdProvider : ILedColorThresholdProvider
     {
         return new LedColorThresholdProfile
         {
+            PowerOn = profile.PowerOn,
+            ButtonLedTest = profile.ButtonLedTest,
             Red = CloneRule(profile.Red),
             Green = CloneRule(profile.Green),
             Blue = CloneRule(profile.Blue),

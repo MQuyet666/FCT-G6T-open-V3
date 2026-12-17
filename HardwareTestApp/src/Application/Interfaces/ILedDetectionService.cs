@@ -5,6 +5,15 @@ namespace FCT.G6T.Application.Interfaces;
 public interface ILedDetectionService
 {
     bool IsBellPreviewRoiDetected(Bitmap frame, Rectangle roi, int roiNumber);
+    // The live border uses the OFF measurement during the Button LED Test's OFF phase.
+    IReadOnlyList<bool> GetButtonPreviewRoiStates(Bitmap frame, IReadOnlyList<Rectangle> rois);
+
+    Task<TestStepResult> DetectPowerOnLedSequenceAsync(
+        RoiRegion roi,
+        string deviceType,
+        TimeSpan timeout,
+        IProgress<string>? progress,
+        CancellationToken ct = default);
 
     Task<TestStepResult> DetectSmokeLedColorsAsync(
         RoiRegion roi,
@@ -18,17 +27,24 @@ public interface ILedDetectionService
         RoiRegion roi,
         IReadOnlyList<RoiRegion>? buttonRois,
         TimeSpan timeout,
-        TimeSpan pollDelay,
         IProgress<string>? progress,
-        CancellationToken ct = default);
+        CancellationToken ct = default,
+        Func<Task<TestStepResult>>? startPowerOn = null);
 
-    Task<TestStepResult> DetectButtonRoi3RedAsync(
+    Task<TestStepResult> DetectButtonWdiLedColorsAsync(
         RoiRegion roi,
         IReadOnlyList<RoiRegion>? buttonRois,
         TimeSpan timeout,
-        TimeSpan pollDelay,
+        Func<Task<bool>> startWdi,
         IProgress<string>? progress,
         CancellationToken ct = default);
+
+    /// <summary>Counts observed red intervals in ROI3 until stopped, or returns null if no valid frame arrived.</summary>
+    Task<int?> CountButtonRoi3RedBlinksAsync(
+        RoiRegion roi,
+        IReadOnlyList<RoiRegion>? buttonRois,
+        CancellationToken stopToken,
+        Action<int>? onBlink = null);
 
     Task<TestStepResult> DetectBellLedColorsAsync(
         RoiRegion roi,

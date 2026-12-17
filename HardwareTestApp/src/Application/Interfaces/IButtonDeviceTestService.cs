@@ -6,7 +6,7 @@ using System.Threading.Tasks;
 
 namespace FCT.G6T.Application.Interfaces;
 
-public interface IButtonDeviceTestService : ISmokeDeviceTestService
+public interface IButtonDeviceTestService : IDetectorDeviceTestService
 {
     /// <summary>
     /// Run Button Test and Lora Test only (skip LED Test).

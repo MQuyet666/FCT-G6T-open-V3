@@ -130,7 +130,7 @@ namespace FCT.G6T.Presentation.Forms
         private void InitializeCameraControls()
         {
             // Create single camera preview control (for Smoke, Heat, Button)
-            _cameraPreview = new CameraPreviewControl(_cameraPreviewService, _roiSettingsService);
+            _cameraPreview = new CameraPreviewControl(_cameraPreviewService, _roiSettingsService, _ledDetectionService);
             _cameraPreview.Dock = DockStyle.Fill;
             _cameraPreview.Visible = true;
             pnlCamera.Controls.Add(_cameraPreview);
@@ -146,7 +146,7 @@ namespace FCT.G6T.Presentation.Forms
         /// DEPRECATED: Chỉ dùng cho Smoke/Heat/Button. KHÔNG dùng cho Bell.
         /// Bell có interface riêng và logic riêng biệt.
         /// </summary>
-        private ISmokeDeviceTestService ActiveDeviceTestService =>
+        private IDetectorDeviceTestService ActiveDeviceTestService =>
             _currentDeviceType.Equals("heat", StringComparison.OrdinalIgnoreCase)
                 ? _heatDeviceTestService
                 : _currentDeviceType.Equals("button", StringComparison.OrdinalIgnoreCase)
@@ -246,13 +246,13 @@ namespace FCT.G6T.Presentation.Forms
                 if (isBellDevice)
                     _bellCameraPreview?.SetLedTestMode(false);
                 else
-                {
-                    _cameraPreview.SetRoi1Detected(false);
-                }
+                    _cameraPreview?.SetRoi1Detected(false);
 
                 foreach (var testName in GetCurrentDeviceTestNames())
                 {
-                    SetTestRunning(testName);
+                    var waitingForButtonTest = _currentDeviceType.Equals("button", StringComparison.OrdinalIgnoreCase) &&
+                        testName.Equals("Button Test", StringComparison.OrdinalIgnoreCase);
+                    SetTestRunning(testName, pending: waitingForButtonTest);
                 }
 
                 // reset ACK trackers
@@ -1221,8 +1221,8 @@ namespace FCT.G6T.Presentation.Forms
                          message.StartsWith("[ACK][FAIL] LED Test -", StringComparison.OrdinalIgnoreCase))
                     _bellCameraPreview?.SetLedTestMode(false);
 
-                UpdateBellAggregateStepIndicator(message, "LED Test", "[STEP 2.3]");
-                UpdateBellAggregateStepIndicator(message, "Button Test", "[STEP 2.7]");
+                UpdateAggregateStepIndicator(message, "LED Test", "[STEP 2.3]");
+                UpdateAggregateStepIndicator(message, "Button Test", "[STEP 2.7]");
             }
             else if (message.Contains("LED Test", StringComparison.OrdinalIgnoreCase))
             {
@@ -1252,17 +1252,16 @@ namespace FCT.G6T.Presentation.Forms
                 SetTestFailed("LED Test");
             }
 
-            // Button Test
-            if (!IsBellDevice && message.Contains("Button Test", StringComparison.OrdinalIgnoreCase) &&
-                message.Contains("[ACK][PASS]", StringComparison.OrdinalIgnoreCase))
+            if (_currentDeviceType.Equals("button", StringComparison.OrdinalIgnoreCase))
             {
-                SetTestPassed("Button Test");
+                UpdateAggregateStepIndicator(message, "Button Test", "[STEP]");
             }
-
-            if (!IsBellDevice && message.Contains("Button Test", StringComparison.OrdinalIgnoreCase) &&
-                message.Contains("[ACK][FAIL]", StringComparison.OrdinalIgnoreCase))
+            else if (!IsBellDevice && message.Contains("Button Test", StringComparison.OrdinalIgnoreCase))
             {
-                SetTestFailed("Button Test");
+                if (message.Contains("[ACK][PASS]", StringComparison.OrdinalIgnoreCase))
+                    SetTestPassed("Button Test");
+                if (message.Contains("[ACK][FAIL]", StringComparison.OrdinalIgnoreCase))
+                    SetTestFailed("Button Test");
             }
 
             // Device Test
@@ -1412,7 +1411,7 @@ namespace FCT.G6T.Presentation.Forms
             }
         }
 
-        private void UpdateBellAggregateStepIndicator(string message, string stepName, string stepStartMarker)
+        private void UpdateAggregateStepIndicator(string message, string stepName, string stepStartMarker)
         {
             if (message.StartsWith($"[ACK][PASS] {stepName} -", StringComparison.OrdinalIgnoreCase))
                 SetTestPassed(stepName);
@@ -1463,6 +1462,9 @@ namespace FCT.G6T.Presentation.Forms
         {
             // Guard against disposed or closing form
             if (IsDisposed || Disposing || !IsHandleCreated || _cameraPreview == null)
+                return;
+
+            if (_currentDeviceType.Equals("button", StringComparison.OrdinalIgnoreCase))
                 return;
 
             if (IsRoiColorDetected(message, "ROI1", "Blue"))
@@ -1713,7 +1715,7 @@ namespace FCT.G6T.Presentation.Forms
             return $"{stepResult.StepName} -> {destination}: {frame}";
         }
 
-        private void SetTestRunning(string testName)
+        private void SetTestRunning(string testName, bool pending = false)
         {
             // Guard against disposed or closing form
             if (IsDisposed || Disposing || !IsHandleCreated)
@@ -1723,7 +1725,7 @@ namespace FCT.G6T.Presentation.Forms
             {
                 try
                 {
-                    BeginInvoke(() => SetTestRunning(testName));
+                    BeginInvoke(() => SetTestRunning(testName, pending));
                 }
                 catch (ObjectDisposedException)
                 {
@@ -1745,7 +1747,7 @@ namespace FCT.G6T.Presentation.Forms
             {
                 if (!status.IsDisposed && status.IsHandleCreated)
                 {
-                    status.Text = "RUNNING";
+                    status.Text = pending ? "PENDING" : "RUNNING";
                     status.ForeColor = Color.DimGray;
                 }
             }

@@ -5,15 +5,17 @@ using Microsoft.Extensions.Logging;
 
 namespace FCT.G6T.Application.Services;
 
-public class HeatDeviceTestService : SmokeDeviceTestService, IHeatDeviceTestService
+public sealed class HeatDeviceTestService : DetectorDeviceTestService, IHeatDeviceTestService
 {
+    protected override string DeviceType => "heat";
+
     public HeatDeviceTestService(
         TestOrchestrator testOrchestrator,
         IG6TAdapter g6tAdapter,
         IDetectorAdapter detectorAdapter,
         ICameraPreviewAppService cameraPreview,
         ILedDetectionService ledDetectionService,
-        ILogger<SmokeDeviceTestService> logger,
+        ILogger<HeatDeviceTestService> logger,
         int g6tBaudRate,
         int detectorBaudRate,
         TimeSpan ackTimeout,

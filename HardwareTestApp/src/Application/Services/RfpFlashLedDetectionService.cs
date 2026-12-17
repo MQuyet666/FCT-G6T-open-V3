@@ -65,7 +65,7 @@ public class RfpFlashLedDetectionService : IRfpFlashLedDetectionService
             {
                 case "button":
                     // Button: Detect all 3 ROIs blink
-                    result = await DetectButtonLedAsync(roi1, buttonRois, timeout, pollInterval, progress, ct).ConfigureAwait(false);
+                    result = await DetectButtonLedAsync(roi1, buttonRois, timeout, progress, ct).ConfigureAwait(false);
                     break;
 
                 case "smoke":
@@ -120,13 +120,12 @@ public class RfpFlashLedDetectionService : IRfpFlashLedDetectionService
         RoiRegion roi1,
         IReadOnlyList<RoiRegion>? buttonRois,
         TimeSpan timeout,
-        int pollInterval,
         IProgress<string>? progress,
         CancellationToken ct)
     {
         var stepName = "Button LED Detection (3 ROIs)";
 
-        if (buttonRois is null || buttonRois.Count < 2)
+        if (buttonRois is null || buttonRois.Count < 3)
         {
             var message = "[RFP-FLASH][FAIL] Button ROIs not configured.";
             progress?.Report(message);
@@ -143,13 +142,12 @@ public class RfpFlashLedDetectionService : IRfpFlashLedDetectionService
             roi1,
             buttonRois,
             timeout,
-            TimeSpan.FromMilliseconds(pollInterval),
             progress,
             ct).ConfigureAwait(false);
 
         if (result.IsPassed)
         {
-            progress?.Report("[RFP-FLASH][PASS] Button LED detected - All 3 ROIs blink");
+            progress?.Report("[RFP-FLASH][PASS] Button LED detected - All 3 ROIs switched ON and OFF together");
         }
         else
         {

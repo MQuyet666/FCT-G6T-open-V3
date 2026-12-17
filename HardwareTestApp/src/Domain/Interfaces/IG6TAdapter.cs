@@ -10,6 +10,7 @@ public interface IG6TAdapter : IDisposable
     Task<G6TResponse> SendCommandAsync(G6TCommand command, CancellationToken ct = default);
     Task<G6TResponse> SendActivateTheButtonAsync(TimeSpan ackTimeout, CancellationToken ct = default);
     Task SendCommandNoAckAsync(G6TCommand command, CancellationToken ct = default);
+    Task<G6TResponse> SetButtonServoAsync(bool pressed, CancellationToken ct = default, Action<string>? onDiagnostic = null);
 
     /// <summary>
     /// Bật 3 button1 cùng lúc. Frame TX: 1F 2F 3F FF 01 0B &lt;BCC&gt;

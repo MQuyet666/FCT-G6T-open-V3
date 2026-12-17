@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
+using System.Text.Json;
 using System.Threading.Channels;
 using FCT.G6T.Application.Interfaces;
 using FCT.G6T.Application.Services;
@@ -15,6 +16,7 @@ public sealed class LedDetectionService : ILedDetectionService
     private const int BELL_MIN_MATCHES = 3;
     private const int STARTUP_GREEN_OFF_FRAMES = 2;
     private const int ROI1_OFF_FRAMES = 3;
+    private const int ButtonOffFrames = 3;
     private const string BELL_ROI1_GEOMETRY_ERROR =
         "ROI1 Camera 2: can 6 o du lon, theo thu tu trai sang phai va khong chong nhau.";
     private readonly ICameraPreviewAppService _cameraPreview;
@@ -30,6 +32,9 @@ public sealed class LedDetectionService : ILedDetectionService
     private readonly TimeSpan _ledRestoreSettle;
     private readonly TimeSpan _ledRestoreTimeout;
     private readonly ILogger<LedDetectionService> _logger;
+    private ButtonOffPreview? _buttonOffPreview;
+
+    private sealed record ButtonOffPreview(Size FrameSize, CameraFrame? Baseline, LedColorThresholdProfile Profile, int Threshold);
 
     public LedDetectionService(
         ICameraPreviewAppService cameraPreview,
@@ -104,6 +109,163 @@ public sealed class LedDetectionService : ILedDetectionService
         return matches.All(match => match.Passed);
     }
 
+    public async Task<TestStepResult> DetectPowerOnLedSequenceAsync(
+        RoiRegion roi,
+        string deviceType,
+        TimeSpan timeout,
+        IProgress<string>? progress,
+        CancellationToken ct = default)
+    {
+        const string stepName = "LED ROI Detect";
+        var profile = _thresholdProvider.GetProfile(deviceType);
+        var settings = profile.PowerOn;
+        var maxRedOffPixels = settings.MaxRedOffPixels ?? settings.MaxOffPixels;
+        if (settings.ConfirmFrames < 2 || settings.MinOnPixels < 1 ||
+            settings.MaxOffPixels < 0 || maxRedOffPixels < 0 ||
+            settings.PresenceMinChannel is < 1 or > 255 ||
+            settings.PresenceMinColorDifference is < 1 or > 255)
+        {
+            return Fail("Cau hinh PowerOn LED khong hop le.");
+        }
+
+        progress?.Report($"[ROI1] PowerOn LED {deviceType}: ConfirmFrames={settings.ConfirmFrames}, " +
+            $"MinOnPixels={settings.MinOnPixels}, MaxRedOffPixels={maxRedOffPixels}, MaxGreenOffPixels={settings.MaxOffPixels}");
+
+        var region = new Rectangle(roi.X, roi.Y, roi.Width, roi.Height);
+        var frames = Channel.CreateBounded<FrameReadyEventArgs>(
+            new BoundedChannelOptions(32) { SingleReader = true });
+        var startedAt = Stopwatch.GetTimestamp();
+        var lastTimestamp = startedAt - 1;
+        var framesLost = 0;
+        var redConfirmed = false;
+        var phaseFrames = 0;
+        string? lastSummary = null;
+
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(timeout);
+        _cameraPreview.RawFrameReady += OnFrame;
+        try
+        {
+            while (!deadline.IsCancellationRequested)
+            {
+                var capture = await frames.Reader.ReadAsync(deadline.Token).ConfigureAwait(false);
+                if (capture.CaptureTimestamp <= lastTimestamp)
+                    continue;
+                if (Stopwatch.GetElapsedTime(startedAt, capture.CaptureTimestamp) >= timeout)
+                    break;
+
+                lastTimestamp = capture.CaptureTimestamp;
+                var frame = capture.Frame;
+                if (!frame.HasValidBgr24Data)
+                    return Fail("Du lieu anh camera khong hop le.");
+                if (region.Width <= 0 || region.Height <= 0 ||
+                    !new Rectangle(Point.Empty, FrameSize(frame)).Contains(region))
+                    return Fail("ROI1 nam ngoai khung anh.");
+
+                var (redOn, greenOn, redPresence, greenPresence) = MeasurePowerOnLed(frame, region, profile);
+                ct.ThrowIfCancellationRequested();
+                if (deadline.IsCancellationRequested)
+                    break;
+                if (Volatile.Read(ref framesLost) != 0)
+                    return Fail("Mat khung hinh, khong the xac nhan trinh tu LED.");
+
+                // OFF tolerates weak matches only, never a pixel classified as ON.
+                var redOff = redOn == 0 && redPresence <= maxRedOffPixels;
+                var greenOff = greenOn == 0 && greenPresence <= settings.MaxOffPixels;
+                var expectedPhase = redConfirmed ? greenOn >= settings.MinOnPixels && redOff
+                    : redOn >= settings.MinOnPixels && greenOff;
+                phaseFrames = expectedPhase ? phaseFrames + 1 : 0;
+
+                var summary = $"ROI1 Red={redOn}/{redPresence}, Green={greenOn}/{greenPresence} (ON/presence), " +
+                    $"Phase={(redConfirmed ? "Green" : "Red")}, Frames={phaseFrames}/{settings.ConfirmFrames}";
+                if (!string.Equals(lastSummary, summary, StringComparison.Ordinal))
+                {
+                    lastSummary = summary;
+                    progress?.Report($"[ROI1] {summary}");
+                }
+
+                if (!redConfirmed && greenOn >= settings.MinOnPixels)
+                    return Fail($"Xanh sang truoc khi xac nhan pha Do ON / Xanh OFF. {summary}");
+
+                if (phaseFrames < settings.ConfirmFrames)
+                    continue;
+
+                if (redConfirmed)
+                {
+                    if (Volatile.Read(ref framesLost) != 0)
+                        return Fail("Mat khung hinh, khong the xac nhan trinh tu LED.");
+                    ct.ThrowIfCancellationRequested();
+                    var message = $"[ACK][PASS] {stepName} - Do ON / Xanh OFF -> Do OFF / Xanh ON. {summary}";
+                    progress?.Report(message);
+                    return new TestStepResult { StepName = stepName, IsPassed = true, Message = message };
+                }
+
+                redConfirmed = true;
+                phaseFrames = 0;
+            }
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested && deadline.IsCancellationRequested)
+        {
+            // Report the unconfirmed phase on timeout.
+        }
+        finally
+        {
+            _cameraPreview.RawFrameReady -= OnFrame;
+        }
+
+        ct.ThrowIfCancellationRequested();
+        var missingPhase = redConfirmed ? "Do OFF / Xanh ON" : "Do ON / Xanh OFF";
+        return Volatile.Read(ref framesLost) != 0
+            ? Fail("Mat khung hinh, khong the xac nhan trinh tu LED.")
+            : Fail($"Khong xac nhan pha {missingPhase} trong {timeout.TotalSeconds:0.###}s. {lastSummary ?? "Chua nhan khung moi."}");
+
+        void OnFrame(object? sender, FrameReadyEventArgs frame)
+        {
+            if (frame.CaptureTimestamp >= startedAt && !frames.Writer.TryWrite(frame))
+                Interlocked.Exchange(ref framesLost, 1);
+        }
+
+        TestStepResult Fail(string detail)
+        {
+            var message = $"[ACK][FAIL] {stepName} - ROI1: {detail}";
+            progress?.Report(message);
+            return new TestStepResult { StepName = stepName, IsPassed = false, Message = message };
+        }
+    }
+
+    private static (int RedOn, int GreenOn, int RedPresence, int GreenPresence) MeasurePowerOnLed(
+        CameraFrame frame, Rectangle region, LedColorThresholdProfile profile)
+    {
+        var settings = profile.PowerOn;
+        var redOn = 0;
+        var greenOn = 0;
+        var redPresence = 0;
+        var greenPresence = 0;
+        for (var y = region.Top; y < region.Bottom; y++)
+        {
+            for (var x = region.Left; x < region.Right; x++)
+            {
+                var pixel = ReadBgrPixel(frame, x, y);
+                var strongRed = profile.IsRed(pixel.R, pixel.G, pixel.B);
+                var strongGreen = profile.IsGreen(pixel.R, pixel.G, pixel.B);
+                if (strongRed)
+                    redOn++;
+                if (strongGreen)
+                    greenOn++;
+                if (strongRed || IsPresent(pixel.R, pixel.G, pixel.B))
+                    redPresence++;
+                if (strongGreen || IsPresent(pixel.G, pixel.R, pixel.B))
+                    greenPresence++;
+            }
+        }
+
+        return (redOn, greenOn, redPresence, greenPresence);
+
+        bool IsPresent(int channel, int other, int blue) =>
+            channel >= settings.PresenceMinChannel &&
+            channel - Math.Max(other, blue) >= settings.PresenceMinColorDifference;
+    }
+
     public Task<TestStepResult> DetectSmokeLedColorsAsync(
         RoiRegion roi,
         string deviceType,
@@ -122,26 +284,688 @@ public sealed class LedDetectionService : ILedDetectionService
             ct);
     }
 
-    public Task<TestStepResult> DetectButtonLedColorsAsync(
+    public async Task<TestStepResult> DetectButtonLedColorsAsync(
         RoiRegion roi,
         IReadOnlyList<RoiRegion>? buttonRois,
         TimeSpan timeout,
-        TimeSpan pollDelay,
         IProgress<string>? progress,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        Func<Task<TestStepResult>>? startPowerOn = null)
     {
-        return DetectButtonLedColorsCoreAsync(roi, buttonRois, timeout, pollDelay, progress, ct);
+        const string stepName = "LED ROI Detect";
+        var requiredColors = new[] { LedColorFlags.Blue, LedColorFlags.Yellow, LedColorFlags.Red };
+        var profile = _thresholdProvider.GetProfile("button");
+        var settings = profile.ButtonLedTest;
+        var offBrightnessDelta = settings.OffBrightnessDelta ?? settings.BrightnessDelta;
+        var debugOffFrames = new ButtonLedDebugFrame?[3];
+        var debugBrightestFrames = new ButtonLedDebugFrame?[3];
+        IReadOnlyList<Rectangle>? regions = null;
+        if (settings.OffMaxChannel is < 0 or > 254 || settings.BrightnessDelta is < 0 or > 254 ||
+            offBrightnessDelta is < 0 or > 254 ||
+            settings.MaxOffBrightPixels < 0 || settings.MinColorPixels < 1 ||
+            !(settings.MinColorRatio is >= 0 and <= 1))
+        {
+            return Fail("Nguong Devices.button.ButtonLedTest khong hop le. Kiem tra file led-color-thresholds.json.");
+        }
+
+        var captureBaseline = settings.UseOffBaseline && startPowerOn is not null;
+        CameraFrame? offBaseline = null;
+        var frames = Channel.CreateBounded<FrameReadyEventArgs>(
+            new BoundedChannelOptions(32) { SingleReader = true });
+        var framesLost = 0;
+        var subscribedAt = Stopwatch.GetTimestamp();
+        var startedAt = subscribedAt;
+        var lastTimestamp = startedAt - 1;
+        var seenOn = new bool[requiredColors.Length];
+        var seenOnCount = 0;
+        var offFrames = 0;
+        string? lastState = null;
+        string? lastSummary = null;
+        Size? frameSize = null;
+        Task<TestStepResult>? powerOnTask = null;
+        TestStepResult? passedResult = null;
+        ButtonOffPreview? offPreview = null;
+
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(timeout);
+        _cameraPreview.RawFrameReady += OnFrame;
+        try
+        {
+            ct.ThrowIfCancellationRequested();
+            if (captureBaseline)
+                progress?.Report($"[INFO] LED ROI Detect - cho anh nen truoc khi cap nguon. BrightnessDelta={settings.BrightnessDelta}, " +
+                    $"OffBrightnessDelta={offBrightnessDelta}, MaxOffBrightPixels={settings.MaxOffBrightPixels}.");
+            else
+            {
+                progress?.Report($"[INFO] LED ROI Detect - nguong tat tuyet doi OffMaxChannel={settings.OffMaxChannel}, MaxOffBrightPixels={settings.MaxOffBrightPixels}.");
+                powerOnTask = startPowerOn?.Invoke();
+            }
+
+            while (!deadline.IsCancellationRequested)
+            {
+                var capture = await frames.Reader.ReadAsync(deadline.Token).ConfigureAwait(false);
+                if (capture.CaptureTimestamp <= lastTimestamp || capture.CaptureTimestamp < startedAt)
+                    continue;
+                if (Stopwatch.GetElapsedTime(startedAt, capture.CaptureTimestamp) >= timeout)
+                    break;
+                lastTimestamp = capture.CaptureTimestamp;
+                var frame = capture.Frame;
+                if (!frame.HasValidBgr24Data)
+                    return Fail("Du lieu anh camera khong hop le.");
+
+                var size = FrameSize(frame);
+                if (regions is null)
+                {
+                    frameSize = size;
+                    regions = ResolveButtonRois(size, roi, buttonRois);
+                    var bounds = new Rectangle(Point.Empty, size);
+                    if (regions.Any(region => region.Width <= 0 || region.Height <= 0 || !bounds.Contains(region)))
+                        return Fail("Cau hinh 3 ROI nam ngoai khung anh.");
+                }
+                else if (size != frameSize)
+                {
+                    return Fail("Kich thuoc anh camera da thay doi.");
+                }
+
+                if (captureBaseline && offBaseline is null)
+                {
+                    offBaseline = frame;
+                    if (settings.SaveRoi2DebugImages)
+                    {
+                        for (var i = 0; i < requiredColors.Length; i++)
+                            debugOffFrames[i] = new ButtonLedDebugFrame(frame,
+                                MeasureButtonLed(frame, regions[i], profile, offBaseline: null,
+                                    threshold: settings.OffMaxChannel, measureBrightness: true, roiIndex: i),
+                                "BeforePowerOn", settings.OffMaxChannel, false, true);
+                    }
+                    ct.ThrowIfCancellationRequested();
+                    progress?.Report("[INFO] LED ROI Detect - da luu anh nen; bat dau cap nguon.");
+                    startedAt = Stopwatch.GetTimestamp();
+                    deadline.CancelAfter(timeout);
+                    powerOnTask = startPowerOn!.Invoke();
+                    continue;
+                }
+
+                var checkingOn = seenOnCount < requiredColors.Length;
+                var threshold = offBaseline is null
+                    ? settings.OffMaxChannel
+                    : checkingOn ? settings.BrightnessDelta : offBrightnessDelta;
+                var allOff = true;
+                var states = new string[requiredColors.Length];
+                var counts = new string[requiredColors.Length];
+                for (var i = 0; i < requiredColors.Length; i++)
+                {
+                    var captureDebug = settings.SaveRoi2DebugImages;
+                    var measurement = MeasureButtonLed(
+                        frame, regions[i], profile, offBaseline, threshold, detectColor: checkingOn, measureBrightness: captureDebug, roiIndex: i);
+                    if (captureDebug)
+                    {
+                        if (measurement.IsOff && !captureBaseline &&
+                            (debugOffFrames[i] is null || measurement.Brightness < debugOffFrames[i]!.Measurement.Brightness))
+                        {
+                            debugOffFrames[i] = new ButtonLedDebugFrame(frame, measurement, "DetectedOff", threshold, offBaseline is not null, checkingOn);
+                        }
+                        if (checkingOn && !measurement.IsOff &&
+                            (debugBrightestFrames[i] is null || measurement.Brightness > debugBrightestFrames[i]!.Measurement.Brightness))
+                        {
+                            debugBrightestFrames[i] = new ButtonLedDebugFrame(frame, measurement, "Brightest", threshold, offBaseline is not null, checkingOn);
+                        }
+                    }
+                    if (checkingOn && !seenOn[i] && measurement.DominantColor == requiredColors[i])
+                    {
+                        seenOn[i] = true;
+                        seenOnCount++;
+                    }
+                    allOff &= measurement.IsOff;
+                    var state = measurement.DominantColor != LedColorFlags.None
+                        ? FormatColorName(measurement.DominantColor)
+                        : measurement.IsOff ? "Off" : "Other";
+                    states[i] = $"ROI{i + 1}={state}";
+                    var minimumLabel = i == 1 && settings.YellowCoreDetection is { Enabled: true }
+                        ? "GlobalMinInfo" : "Min";
+                    var colorCounts = checkingOn
+                        ? $"Blue={measurement.Blue},Yellow={measurement.Yellow},Red={measurement.Red}," +
+                          $"Orange={measurement.Orange},Ambiguous={measurement.Ambiguous},{minimumLabel}={measurement.MinColorPixels},"
+                        : "";
+                    var reflectionCounts = string.IsNullOrEmpty(measurement.Reflection) ? "" : $",{measurement.Reflection}";
+                    counts[i] = $"ROI{i + 1}[{colorCounts}Bright={measurement.BrightPixels},OffMax={settings.MaxOffBrightPixels}{reflectionCounts}]";
+                }
+
+                if (!checkingOn)
+                    offFrames = allOff ? offFrames + 1 : 0;
+                else if (seenOnCount == requiredColors.Length)
+                {
+                    offPreview = new ButtonOffPreview(size, offBaseline, profile,
+                        offBaseline is null ? settings.OffMaxChannel : offBrightnessDelta);
+                    Volatile.Write(ref _buttonOffPreview, offPreview);
+                }
+
+                var phase = checkingOn ? "ON" : "OFF";
+                var stateSummary = $"{string.Join(", ", states)}, ON_SEEN={seenOnCount}/{requiredColors.Length}, OFF={offFrames}/{ButtonOffFrames}, " +
+                    $"Phase={phase}, BrightThreshold={threshold}";
+                lastSummary = $"{stateSummary}. {string.Join(" ", counts)}";
+                if (!string.Equals(stateSummary, lastState, StringComparison.Ordinal))
+                {
+                    lastState = stateSummary;
+                    progress?.Report($"[ROI] {lastSummary}");
+                }
+
+                if (offFrames == ButtonOffFrames)
+                {
+                    if (Volatile.Read(ref framesLost) != 0)
+                        return Fail("Mat khung hinh, khong the xac nhan chuoi LED lien tiep.");
+                    ct.ThrowIfCancellationRequested();
+                    var message = $"[ACK][PASS] {stepName} - Da nhan moi LED sang dung mau it nhat mot lan, sau do ca 3 LED tat trong {ButtonOffFrames} khung lien tiep. {lastSummary}";
+                    _logger.LogInformation("{Message}", message);
+                    progress?.Report("[ROI1][PASS]");
+                    progress?.Report(message);
+                    passedResult = new TestStepResult { StepName = stepName, IsPassed = true, Message = message };
+                    break;
+                }
+            }
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested && deadline.IsCancellationRequested)
+        {
+            // Report the last LED states on timeout.
+        }
+        finally
+        {
+            _cameraPreview.RawFrameReady -= OnFrame;
+            if (offPreview is not null)
+                Interlocked.CompareExchange(ref _buttonOffPreview, null, offPreview);
+        }
+
+        ct.ThrowIfCancellationRequested();
+        if (passedResult is not null)
+        {
+            if (settings.SaveRoi2DebugImages && powerOnTask is not null &&
+                !(await powerOnTask.ConfigureAwait(false)).IsPassed)
+            {
+                SaveDebugImages("G6T Power ON ACK FAIL");
+            }
+            return passedResult;
+        }
+
+        if (captureBaseline && offBaseline is null)
+            return Fail($"Khong nhan duoc anh nen truoc khi cap nguon trong {timeout.TotalSeconds:0.#}s.");
+        var missingRois = string.Join(", ", Enumerable.Range(0, requiredColors.Length)
+            .Where(i => !seenOn[i]).Select(i => $"ROI{i + 1}={FormatColorName(requiredColors[i])}"));
+        var reason = Volatile.Read(ref framesLost) != 0
+            ? "Mat khung hinh trong luc kiem tra."
+            : seenOnCount == requiredColors.Length
+                ? $"Chua xac nhan ca 3 LED tat dong thoi {ButtonOffFrames} khung lien tiep sau pha sang."
+                : $"Chua nhan LED sang dung mau: {missingRois}.";
+        return Fail($"{reason} Timeout={timeout.TotalSeconds:0.#}s. {lastSummary ?? "Chua nhan khung moi."}");
+
+        void OnFrame(object? sender, FrameReadyEventArgs frame)
+        {
+            if (frame.CaptureTimestamp >= subscribedAt && !frames.Writer.TryWrite(frame))
+                Interlocked.Exchange(ref framesLost, 1);
+        }
+
+        TestStepResult Fail(string detail)
+        {
+            var message = $"[ACK][FAIL] {stepName} - {detail}";
+            progress?.Report(message);
+            SaveDebugImages(detail);
+            return new TestStepResult { StepName = stepName, IsPassed = false, Message = message };
+        }
+
+        void SaveDebugImages(string reason)
+        {
+            if (!settings.SaveRoi2DebugImages)
+                return;
+            if (regions is null || (debugOffFrames.All(frame => frame is null) && debugBrightestFrames.All(frame => frame is null)))
+            {
+                progress?.Report("[INFO] LED ROI Detect - khong co anh ROI hop le de luu.");
+                return;
+            }
+
+            SaveButtonLedDebugImages(regions, debugOffFrames, debugBrightestFrames, profile, reason, progress);
+        }
     }
 
-    public Task<TestStepResult> DetectButtonRoi3RedAsync(
+    private sealed record ButtonLedDebugFrame(CameraFrame Frame, ButtonLedMeasurement Measurement, string Source,
+        int BrightThreshold, bool UsesOffBaseline, bool DetectsColor);
+
+    private void SaveButtonLedDebugImages(
+        IReadOnlyList<Rectangle> rois,
+        ButtonLedDebugFrame?[] offFrames,
+        ButtonLedDebugFrame?[] brightestFrames,
+        LedColorThresholdProfile profile,
+        string reason,
+        IProgress<string>? progress)
+    {
+        // Keep the existing directory and ROI2 filenames for compatibility.
+        var directory = Path.Combine(AppContext.BaseDirectory, "logs", "button-led-roi2",
+            $"{DateTime.Now:yyyyMMdd-HHmmssfff}-{Guid.NewGuid():N}");
+        try
+        {
+            Directory.CreateDirectory(directory);
+            var reports = new List<object>();
+            var expectedColors = new[] { "Blue", "Yellow", "Red" };
+            for (var i = 0; i < rois.Count; i++)
+            {
+                var roi = rois[i];
+                var report = new
+                {
+                    Reason = reason,
+                    RoiNumber = i + 1,
+                    ExpectedColor = expectedColors[i],
+                    Roi = new { roi.X, roi.Y, roi.Width, roi.Height },
+                    // Retain the old ROI2 coordinate property in its individual report.
+                    Roi2 = i == 1 ? new { roi.X, roi.Y, roi.Width, roi.Height } : null,
+                    Settings = profile.ButtonLedTest,
+                    ColorRules = new { profile.Blue, profile.Yellow, profile.Red, profile.Orange },
+                    Off = DescribeAndSave(offFrames[i], roi, $"roi{i + 1}-off-original.png", $"roi{i + 1}-off-crop.png"),
+                    Brightest = DescribeAndSave(brightestFrames[i], roi, $"roi{i + 1}-brightest-original.png", $"roi{i + 1}-brightest-crop.png"),
+                };
+                reports.Add(report);
+                File.WriteAllText(Path.Combine(directory, $"roi{i + 1}-diagnostics.json"),
+                    JsonSerializer.Serialize(report, new JsonSerializerOptions { WriteIndented = true }));
+            }
+            File.WriteAllText(Path.Combine(directory, "all-rois-diagnostics.json"),
+                JsonSerializer.Serialize(new { Reason = reason, Rois = reports }, new JsonSerializerOptions { WriteIndented = true }));
+            progress?.Report($"[INFO] LED ROI Detect - anh goc, anh cat va thong ke ROI1/ROI2/ROI3: {directory}");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ExternalException or ArgumentException or InvalidOperationException)
+        {
+            _logger.LogWarning(ex, "Could not save Button LED diagnostics to {Directory}.", directory);
+            progress?.Report($"[WARN] LED ROI Detect - loi luu anh ROI tai {directory}: {ex.Message}");
+        }
+
+        object? DescribeAndSave(ButtonLedDebugFrame? capture, Rectangle roi, string fileName, string cropFileName)
+        {
+            if (capture is null)
+                return null;
+            using var bitmap = CameraPreviewAppService.ToBitmap(capture.Frame);
+            bitmap.Save(Path.Combine(directory, fileName), ImageFormat.Png);
+            using var crop = bitmap.Clone(roi, bitmap.PixelFormat);
+            crop.Save(Path.Combine(directory, cropFileName), ImageFormat.Png);
+            long red = 0, green = 0, blue = 0;
+            var maxRed = 0; var maxGreen = 0; var maxBlue = 0;
+            for (var y = roi.Top; y < roi.Bottom; y++)
+            for (var x = roi.Left; x < roi.Right; x++)
+            {
+                var color = bitmap.GetPixel(x, y);
+                red += color.R; green += color.G; blue += color.B;
+                maxRed = Math.Max(maxRed, color.R);
+                maxGreen = Math.Max(maxGreen, color.G);
+                maxBlue = Math.Max(maxBlue, color.B);
+            }
+            var area = (double)roi.Width * roi.Height;
+            var measurement = capture.Measurement;
+            return new
+            {
+                File = fileName,
+                CropFile = cropFileName,
+                capture.Source,
+                CapturedAt = capture.Frame.Timestamp,
+                ImageWidth = capture.Frame.Width,
+                ImageHeight = capture.Frame.Height,
+                capture.BrightThreshold,
+                capture.UsesOffBaseline,
+                capture.DetectsColor,
+                MeanRgb = new { Red = red / area, Green = green / area, Blue = blue / area },
+                MaxRgb = new { Red = maxRed, Green = maxGreen, Blue = maxBlue },
+                DominantColor = FormatColorName(measurement.DominantColor),
+                measurement.Blue,
+                measurement.Yellow,
+                measurement.Red,
+                measurement.Orange,
+                measurement.Ambiguous,
+                measurement.BrightPixels,
+                measurement.MinColorPixels,
+                measurement.Brightness,
+                measurement.Reflection,
+            };
+        }
+    }
+
+    private readonly record struct ButtonLedMeasurement(
+        LedColorFlags DominantColor, bool IsOff, int Blue, int Yellow, int Red, int Orange,
+        int Ambiguous, int MinColorPixels, int BrightPixels, long Brightness, string Reflection = "");
+
+    private static ButtonLedMeasurement MeasureButtonLed(
+        CameraFrame frame, Rectangle roi, LedColorThresholdProfile profile, CameraFrame? offBaseline,
+        int threshold, bool detectColor = true, bool measureBrightness = false, int roiIndex = -1)
+        => MeasureButtonLed((x, y) => ReadBgrPixel(frame, x, y), roi, profile, offBaseline,
+            threshold, detectColor, measureBrightness, roiIndex);
+
+    public IReadOnlyList<bool> GetButtonPreviewRoiStates(Bitmap frame, IReadOnlyList<Rectangle> rois)
+    {
+        var offPreview = Volatile.Read(ref _buttonOffPreview);
+        if (offPreview is not null && offPreview.FrameSize != frame.Size)
+            offPreview = null;
+        var profile = offPreview?.Profile ?? _thresholdProvider.GetProfile("button");
+        var threshold = offPreview?.Threshold ?? profile.ButtonLedTest.OffMaxChannel;
+        var expected = new[] { LedColorFlags.Blue, LedColorFlags.Yellow, LedColorFlags.Red };
+        return expected.Select((color, index) =>
+        {
+            if (index >= rois.Count)
+                return false;
+            var roi = Rectangle.Intersect(new Rectangle(Point.Empty, frame.Size), rois[index]);
+            if (roi.Width <= 0 || roi.Height <= 0)
+                return false;
+            var measurement = MeasureButtonLed(frame.GetPixel, roi, profile, offPreview?.Baseline, threshold,
+                detectColor: offPreview is null, roiIndex: index);
+            return offPreview is null ? measurement.DominantColor == color : !measurement.IsOff;
+        }).ToArray();
+    }
+
+    private static ButtonLedMeasurement MeasureButtonLed(
+        Func<int, int, Color> readPixel, Rectangle roi, LedColorThresholdProfile profile, CameraFrame? offBaseline,
+        int threshold, bool detectColor = true, bool measureBrightness = false, int roiIndex = -1)
+    {
+        var settings = profile.ButtonLedTest;
+        var blue = 0;
+        var yellow = 0;
+        var red = 0;
+        var orange = 0;
+        var ambiguous = 0;
+        var brightPixels = 0;
+        long brightness = 0;
+        var pixelCount = checked(roi.Width * roi.Height);
+        var colorMap = detectColor ? new LedColorFlags[pixelCount] : null;
+        var levels = detectColor ? new byte[pixelCount] : null;
+        var maxChannels = detectColor ? new byte[pixelCount] : null;
+        var activePixels = detectColor ? new bool[pixelCount] : null;
+        for (var y = roi.Top; y < roi.Bottom; y++)
+        {
+            for (var x = roi.Left; x < roi.Right; x++)
+            {
+                var color = readPixel(x, y);
+                var index = (y - roi.Top) * roi.Width + x - roi.Left;
+                if (levels is not null)
+                {
+                    // Luminance separates a white core from a saturated blue/red halo.
+                    levels[index] = (byte)((77 * color.R + 150 * color.G + 29 * color.B + 128) >> 8);
+                    maxChannels![index] = Math.Max(color.R, Math.Max(color.G, color.B));
+                }
+                if (measureBrightness)
+                    brightness += Math.Max(color.R, Math.Max(color.G, color.B));
+                var background = offBaseline is null ? Color.Black : ReadBgrPixel(offBaseline, x, y);
+                if (!IsBrighterThan(color, background, threshold))
+                {
+                    continue;
+                }
+
+                brightPixels++;
+                if (activePixels is not null) activePixels[index] = true;
+                if (!detectColor)
+                    continue;
+
+                if (profile.IsOrange(color.R, color.G, color.B))
+                {
+                    // Orange also matches the broader red rule for some RGB values.
+                    orange++;
+                    colorMap![index] = LedColorFlags.Orange;
+                    continue;
+                }
+
+                var isBlue = profile.IsBlue(color.R, color.G, color.B);
+                var isYellow = profile.IsYellow(color.R, color.G, color.B);
+                var isRed = profile.IsRed(color.R, color.G, color.B);
+                var matches = (isBlue ? 1 : 0) + (isYellow ? 1 : 0) + (isRed ? 1 : 0);
+                if (matches > 1)
+                    ambiguous++;
+                else if (isBlue)
+                {
+                    blue++;
+                    colorMap![index] = LedColorFlags.Blue;
+                }
+                else if (isYellow)
+                {
+                    yellow++;
+                    colorMap![index] = LedColorFlags.Yellow;
+                }
+                else if (isRed)
+                {
+                    red++;
+                    colorMap![index] = LedColorFlags.Red;
+                }
+            }
+        }
+
+        if (!detectColor)
+        {
+            return new ButtonLedMeasurement(LedColorFlags.None, brightPixels <= settings.MaxOffBrightPixels,
+                Blue: 0, Yellow: 0, Red: 0, Orange: 0, Ambiguous: 0, MinColorPixels: 0,
+                BrightPixels: brightPixels, Brightness: brightness);
+        }
+
+        var minColorPixels = Math.Max(settings.MinColorPixels, (int)Math.Ceiling((double)roi.Width * roi.Height * settings.MinColorRatio));
+        var halfClassifiedPixels = (blue + yellow + red + orange) / 2;
+        var dominantColor = LedColorFlags.None;
+        if (blue >= minColorPixels && blue > halfClassifiedPixels)
+            dominantColor = LedColorFlags.Blue;
+        else if (yellow >= minColorPixels && yellow > halfClassifiedPixels)
+            dominantColor = LedColorFlags.Yellow;
+        else if (red >= minColorPixels && red > halfClassifiedPixels)
+            dominantColor = LedColorFlags.Red;
+        else if (orange >= minColorPixels && orange > halfClassifiedPixels)
+            dominantColor = LedColorFlags.Orange;
+
+        var reflection = "";
+        // ROI2 is decided locally around its core. Red pixels elsewhere in the ROI
+        // do not veto a connected yellow ring; wrong colors in that ring still do.
+        if (roiIndex == 1 && settings.YellowCoreDetection is { Enabled: true } yellowCore)
+        {
+            var ringSettings = new LedReflectionFilterSettings
+            {
+                CoreMinChannel = yellowCore.CoreMinChannel,
+                CorePeakDrop = yellowCore.CorePeakDrop,
+                MinCorePixels = yellowCore.MinCorePixels,
+                ColorRingWidthPixels = yellowCore.ColorRingWidthPixels,
+                MinClusterPixels = yellowCore.MinClusterPixels,
+                MinClusterRingAreaRatio = yellowCore.MinClusterRingAreaRatio,
+                MinColorRingPixels = yellowCore.MinYellowRingPixels,
+                MinColorRingRatio = yellowCore.MinYellowRingRatio,
+            };
+            var accepted = CheckLedReflection(colorMap!, levels!, maxChannels!, activePixels!, roi.Width, roi.Height,
+                LedColorFlags.Yellow, ringSettings, out reflection, requireSurroundContrast: false);
+            // Do not fall back to a whole-ROI yellow majority after a local failure.
+            dominantColor = accepted ? LedColorFlags.Yellow : LedColorFlags.None;
+        }
+        var filter = roiIndex == 0 && dominantColor == LedColorFlags.Blue ? settings.BlueReflectionFilter
+            : roiIndex == 2 && dominantColor == LedColorFlags.Red ? settings.RedReflectionFilter : null;
+        if (filter is { Enabled: true })
+        {
+            var accepted = CheckLedReflection(colorMap!, levels!, maxChannels!, activePixels!, roi.Width, roi.Height,
+                dominantColor, filter, out reflection);
+            if (!accepted)
+                dominantColor = LedColorFlags.None;
+        }
+        var isOff = brightPixels <= settings.MaxOffBrightPixels && dominantColor == LedColorFlags.None;
+        return new ButtonLedMeasurement(dominantColor, isOff, blue, yellow, red, orange, ambiguous,
+            minColorPixels, brightPixels, brightness, reflection);
+    }
+
+    private static bool CheckLedReflection(LedColorFlags[] colors, byte[] levels, byte[] maxChannels, bool[] active,
+        int width, int height, LedColorFlags expected, LedReflectionFilterSettings settings, out string diagnostic,
+        bool requireSurroundContrast = true)
+    {
+        var resultLabel = expected == LedColorFlags.Yellow ? "YellowCore" : "Reflection";
+        var clusterRingRatio = settings.MinClusterRingAreaRatio ?? settings.MinClusterAreaRatio;
+        if (settings.MinClusterPixels < 1 || !(clusterRingRatio is >= 0 and <= 1) ||
+            settings.CoreMinChannel is < 1 or > 255 || settings.MinCorePixels < 1 ||
+            settings.CorePeakDrop is < 0 or > 254 || settings.ColorRingWidthPixels is < 1 or > 4096 ||
+            settings.MinColorRingPixels < 1 || !(settings.MinColorRingRatio is > 0.5 and <= 1) ||
+            (requireSurroundContrast && (settings.MinSurroundPixels < 1 || settings.SurroundMarginPixels is < 1 or > 4096 ||
+            !(settings.MinCoreContrast is > 0 and <= 255))))
+        {
+            diagnostic = $"{resultLabel}=FAIL,Reason=Invalid{resultLabel}Config";
+            return false;
+        }
+
+        // Only pixels brighter than the OFF baseline can seed a core. Keep raw levels
+        // for the surrounding region, so bright ambient light cannot improve contrast.
+        var peak = 0;
+        for (var i = 0; i < levels.Length; i++)
+            if (active[i] && maxChannels[i] >= settings.CoreMinChannel) peak = Math.Max(peak, levels[i]);
+        var coreThreshold = Math.Max(0, peak - settings.CorePeakDrop);
+        var core = LargestComponent(i => active[i] && maxChannels[i] >= settings.CoreMinChannel && levels[i] >= coreThreshold);
+        if (core.Count < settings.MinCorePixels)
+        {
+            diagnostic = $"Core={core.Count}/{settings.MinCorePixels},CorePeakThreshold={coreThreshold},BrightnessMetric=Luma,{resultLabel}=FAIL,Reason=InsufficientCore";
+            return false;
+        }
+
+        var left = core.Min(i => i % width);
+        var right = core.Max(i => i % width);
+        var top = core.Min(i => i / width);
+        var bottom = core.Max(i => i / width);
+        var bounds = new Rectangle(0, 0, width, height);
+        var coreRect = Rectangle.FromLTRB(left, top, right + 1, bottom + 1);
+        var colorRect = Rectangle.Inflate(coreRect, settings.ColorRingWidthPixels, settings.ColorRingWidthPixels);
+        colorRect.Intersect(bounds);
+        var surroundRect = Rectangle.Inflate(colorRect, settings.SurroundMarginPixels, settings.SurroundMarginPixels);
+        surroundRect.Intersect(bounds);
+        var ringPixels = 0;
+        var ringMatches = 0;
+        var classifiedPixels = 0;
+        var ringMask = new bool[colors.Length];
+        long surroundSum = 0;
+        var surroundPixels = 0;
+        for (var y = surroundRect.Top; y < surroundRect.Bottom; y++)
+        for (var x = surroundRect.Left; x < surroundRect.Right; x++)
+        {
+            var index = y * width + x;
+            if (coreRect.Contains(x, y))
+                continue;
+            if (colorRect.Contains(x, y))
+            {
+                ringPixels++;
+                if (colors[index] != LedColorFlags.None) classifiedPixels++;
+                if (colors[index] == expected)
+                {
+                    ringMatches++;
+                    ringMask[index] = true;
+                }
+            }
+            else
+            {
+                surroundSum += levels[index];
+                surroundPixels++;
+            }
+        }
+        // The cluster lives in the local ring, so its required area must use that ring,
+        // including the clipping at ROI edges, rather than the full ROI area.
+        var minimum = Math.Max(settings.MinClusterPixels,
+            (int)Math.Ceiling(ringPixels * clusterRingRatio));
+        var cluster = LargestComponent(i => ringMask[i]).Count;
+        var coreMean = core.Average(i => (double)levels[i]);
+        var surroundMean = surroundPixels > 0 ? (double)surroundSum / surroundPixels : 0;
+        var contrast = surroundPixels > 0 ? coreMean - surroundMean : 0;
+        var ratio = classifiedPixels > 0 ? (double)ringMatches / classifiedPixels : 0;
+        var reason = requireSurroundContrast && surroundPixels < settings.MinSurroundPixels ? "InsufficientSurround"
+            : cluster < minimum ? "InsufficientColorCluster"
+            : ringMatches < settings.MinColorRingPixels || ratio < settings.MinColorRingRatio ? "WrongCoreRingColor"
+            : requireSurroundContrast && contrast < settings.MinCoreContrast ? "LowCoreContrast" : "Accepted";
+        diagnostic = FormattableString.Invariant($"Cluster={cluster}/{minimum},Core={core.Count}/{settings.MinCorePixels},CorePeakThreshold={coreThreshold},BrightnessMetric=Luma,ColorRingPixels={ringPixels},ClusterRingAreaRatio={clusterRingRatio},ColorRingMatches={ringMatches}/{settings.MinColorRingPixels},ColorRingRatio={ratio:F3}/{settings.MinColorRingRatio},SurroundPixels={surroundPixels}/{settings.MinSurroundPixels},CoreMean={coreMean:F1},SurroundMean={surroundMean:F1},Contrast={contrast:F1}/{settings.MinCoreContrast},RequireSurroundContrast={requireSurroundContrast},{resultLabel}={(reason == "Accepted" ? "PASS" : "FAIL")},Reason={reason}");
+        return reason == "Accepted";
+
+        List<int> LargestComponent(Func<int, bool> matches)
+        {
+            var visited = new bool[colors.Length];
+            var queue = new int[colors.Length];
+            var largest = new List<int>();
+            for (var seed = 0; seed < colors.Length; seed++)
+            {
+                if (visited[seed] || !matches(seed)) continue;
+                var head = 0;
+                var tail = 0;
+                queue[tail++] = seed;
+                visited[seed] = true;
+                while (head < tail)
+                {
+                    var current = queue[head++];
+                    var x = current % width;
+                    var y = current / width;
+                    for (var dy = -1; dy <= 1; dy++)
+                    for (var dx = -1; dx <= 1; dx++)
+                    {
+                        var nx = x + dx;
+                        var ny = y + dy;
+                        if (nx < 0 || nx >= width || ny < 0 || ny >= height) continue;
+                        var next = ny * width + nx;
+                        if (visited[next] || !matches(next)) continue;
+                        visited[next] = true;
+                        queue[tail++] = next;
+                    }
+                }
+                if (tail > largest.Count) largest = queue.Take(tail).ToList();
+            }
+            return largest;
+        }
+    }
+
+    public Task<TestStepResult> DetectButtonWdiLedColorsAsync(
         RoiRegion roi,
         IReadOnlyList<RoiRegion>? buttonRois,
         TimeSpan timeout,
-        TimeSpan pollDelay,
+        Func<Task<bool>> startWdi,
         IProgress<string>? progress,
         CancellationToken ct = default)
     {
-        return DetectButtonRoi3RedCoreAsync(roi, buttonRois, timeout, pollDelay, progress, ct);
+        return DetectButtonWdiLedColorsCoreAsync(roi, buttonRois, timeout, startWdi, progress, ct);
+    }
+
+    public async Task<int?> CountButtonRoi3RedBlinksAsync(
+        RoiRegion roi,
+        IReadOnlyList<RoiRegion>? buttonRois,
+        CancellationToken stopToken,
+        Action<int>? onBlink = null)
+    {
+        var sync = new object();
+        var lastTimestamp = Stopwatch.GetTimestamp() - 1;
+        int? blinkCount = null;
+        var previousRed = false;
+
+        _cameraPreview.RawFrameReady += OnFrame;
+        try
+        {
+            await Task.Delay(Timeout.InfiniteTimeSpan, stopToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (stopToken.IsCancellationRequested)
+        {
+            // Stopping the observation returns the count collected so far.
+        }
+        finally
+        {
+            _cameraPreview.RawFrameReady -= OnFrame;
+        }
+
+        lock (sync)
+        {
+            return blinkCount;
+        }
+
+        void OnFrame(object? sender, FrameReadyEventArgs capture)
+        {
+            var frame = capture.Frame;
+            lock (sync)
+            {
+                if (stopToken.IsCancellationRequested || capture.CaptureTimestamp <= lastTimestamp || !frame.HasValidBgr24Data)
+                    return;
+
+                lastTimestamp = capture.CaptureTimestamp;
+                var size = FrameSize(frame);
+                var roi3 = ResolveButtonRois(size, roi, buttonRois)[2];
+                if (roi3.Width <= 0 || roi3.Height <= 0 || !new Rectangle(Point.Empty, size).Contains(roi3))
+                    return;
+
+                var matches = CountRoiColorMatches((x, y) => ReadBgrPixel(frame, x, y), roi3, "button", LedColorFlags.Red);
+                var currentRed = matches.MatchCount > 0;
+                blinkCount ??= 0;
+                if (currentRed && !previousRed)
+                {
+                    blinkCount++;
+                    onBlink?.Invoke(blinkCount.Value);
+                }
+                previousRed = currentRed;
+            }
+        }
     }
 
     public Task<TestStepResult> DetectBellLedColorsAsync(
@@ -365,187 +1189,134 @@ public sealed class LedDetectionService : ILedDetectionService
         return _cameraPreview.CaptureFrameAsync();
     }
 
-    private async Task<TestStepResult> DetectButtonLedColorsCoreAsync(
+    private async Task<TestStepResult> DetectButtonWdiLedColorsCoreAsync(
         RoiRegion roi,
         IReadOnlyList<RoiRegion>? buttonRois,
         TimeSpan timeout,
-        TimeSpan pollDelay,
+        Func<Task<bool>> startWdi,
         IProgress<string>? progress,
         CancellationToken ct)
     {
-        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeoutCts.CancelAfter(timeout); // ← FIX: Thêm dòng này để set timeout
+        var profile = _thresholdProvider.GetProfile("button");
+        var settings = profile.ButtonLedTest;
+        var offThreshold = settings.OffBrightnessDelta ?? settings.BrightnessDelta;
+        if (settings.BrightnessDelta is < 0 or > 254 || offThreshold is < 0 or > 254 ||
+            settings.MaxOffBrightPixels < 0)
+            return Result(false, "Nguong do sang WDI khong hop le.");
 
-        var roiNames = new[] { "ROI1", "ROI2", "ROI3" };
-        var requiredByRoi = new[] { LedColorFlags.Blue, LedColorFlags.Yellow, LedColorFlags.Red };
-        var detectedByRoi = new[] { LedColorFlags.None, LedColorFlags.None, LedColorFlags.None };
-        var wasExpectedOnByRoi = new[] { false, false, false };
-        var blinkOffAfterOnByRoi = new[] { false, false, false };
+        var expected = new[] { LedColorFlags.Blue, LedColorFlags.Yellow, LedColorFlags.Red };
+        var seenOn = new bool[expected.Length];
+        var offFrames = new int[expected.Length];
+        var frames = Channel.CreateBounded<FrameReadyEventArgs>(
+            new BoundedChannelOptions(32) { SingleReader = true });
+        var lastTimestamp = Stopwatch.GetTimestamp() - 1;
+        var lostFrames = 0;
+        string? lastState = null;
         string? lastSummary = null;
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(timeout);
 
-        while (!timeoutCts.IsCancellationRequested)
+        _cameraPreview.RawFrameReady += OnFrame;
+        try
         {
-            using var frame = await _cameraPreview.CaptureFrameAsync().ConfigureAwait(false);
-            var boundedRoi = BoundRoi(frame, roi);
-            if (boundedRoi.Width <= 0 || boundedRoi.Height <= 0)
-            {
-                return new TestStepResult
-                {
-                    StepName = "LED ROI Detect",
-                    IsPassed = false,
-                    Message = "ROI1 nam ngoai khung anh.",
-                };
-            }
+            var baseline = (await ReadNewFrameAsync().ConfigureAwait(false)).Frame;
+            var size = FrameSize(baseline);
+            var bounds = new Rectangle(Point.Empty, size);
+            var rois = ResolveButtonRois(size, roi, buttonRois);
+            if (!baseline.HasValidBgr24Data ||
+                rois.Any(region => region.Width <= 0 || region.Height <= 0 || !bounds.Contains(region)))
+                return Result(false, "Anh nen WDI hoac cau hinh ROI khong hop le.");
 
-            var rois = ResolveButtonRois(frame, roi, buttonRois);
-            if (rois.Any(segment => segment.Width <= 0 || segment.Height <= 0))
-            {
-                return new TestStepResult
-                {
-                    StepName = "LED ROI Detect",
-                    IsPassed = false,
-                    Message = "Mot hoac nhieu ROI button nam ngoai khung anh.",
-                };
-            }
+            progress?.Report($"[INFO] WDI - da luu anh nen, OffBrightnessDelta={offThreshold}, MaxOffBrightPixels={settings.MaxOffBrightPixels}.");
+            ct.ThrowIfCancellationRequested();
+            lastTimestamp = Stopwatch.GetTimestamp() - 1;
+            deadline.CancelAfter(Timeout.InfiniteTimeSpan);
+            if (!await startWdi().ConfigureAwait(false))
+                return Result(false, "Close WDI ON ACK FAIL.");
 
-            var roiResults = rois.Select(segment => AnalyzeRoiColors(frame, segment, "button")).ToArray();
-            for (var i = 0; i < detectedByRoi.Length; i++)
+            deadline.CancelAfter(timeout);
+            while (!deadline.IsCancellationRequested)
             {
-                var expectedIsOn = roiResults[i].HasFlag(requiredByRoi[i]);
-                if (expectedIsOn)
+                var frame = (await ReadNewFrameAsync().ConfigureAwait(false)).Frame;
+                deadline.Token.ThrowIfCancellationRequested();
+                if (!frame.HasValidBgr24Data || FrameSize(frame) != size)
+                    return Result(false, "Du lieu anh WDI khong hop le hoac kich thuoc da thay doi.");
+                if (Volatile.Read(ref lostFrames) != 0)
+                    return Result(false, "Mat khung hinh, khong the xac nhan 3 khung tat lien tiep.");
+
+                var states = new string[expected.Length];
+                var details = new string[expected.Length];
+                for (var i = 0; i < expected.Length; i++)
                 {
-                    detectedByRoi[i] |= requiredByRoi[i];
-                    wasExpectedOnByRoi[i] = true;
+                    var region = rois[i];
+                    var measurement = MeasureButtonLed(frame, region, profile, baseline, offThreshold, detectColor: false);
+                    if (!seenOn[i] && !measurement.IsOff)
+                    {
+                        var color = CountRoiColorMatches((x, y) =>
+                        {
+                            var pixel = ReadBgrPixel(frame, x, y);
+                            var background = ReadBgrPixel(baseline, x, y);
+                            return IsBrighterThan(pixel, background, settings.BrightnessDelta) ? pixel : Color.Black;
+                        }, region, "button", expected[i]);
+                        seenOn[i] = color.MatchCount > 0;
+                    }
+
+                    if (seenOn[i] && offFrames[i] < ButtonOffFrames)
+                        offFrames[i] = measurement.IsOff ? offFrames[i] + 1 : 0;
+
+                    var state = FormatBlinkState(seenOn[i], offFrames[i] == ButtonOffFrames);
+                    states[i] = $"ROI{i + 1}={FormatColorName(expected[i])} Blink={state} OFF={offFrames[i]}/{ButtonOffFrames}";
+                    details[i] = $"ROI{i + 1}[Bright={measurement.BrightPixels},OffMax={settings.MaxOffBrightPixels}]";
                 }
-                else if (wasExpectedOnByRoi[i])
+
+                var stateSummary = string.Join(", ", states);
+                lastSummary = $"{stateSummary}. {string.Join(" ", details)}";
+                if (!string.Equals(stateSummary, lastState, StringComparison.Ordinal))
                 {
-                    blinkOffAfterOnByRoi[i] = true;
+                    lastState = stateSummary;
+                    progress?.Report($"[ROI] {lastSummary}");
                 }
-            }
 
-            var summary = string.Join(", ", roiResults.Select((result, index) =>
-                $"{roiNames[index]}={FormatRoiColors(result)} Blink={FormatBlinkState(wasExpectedOnByRoi[index], blinkOffAfterOnByRoi[index])}"));
-
-            if (!string.Equals(summary, lastSummary, StringComparison.Ordinal))
-            {
-                lastSummary = summary;
-                progress?.Report($"[ROI] {summary}");
-            }
-
-            if (detectedByRoi[0].HasFlag(LedColorFlags.Blue) &&
-                detectedByRoi[1].HasFlag(LedColorFlags.Yellow) &&
-                detectedByRoi[2].HasFlag(LedColorFlags.Red) &&
-                blinkOffAfterOnByRoi.All(blinked => blinked))
-            {
-                var passMessage = $"LED ROI Detect: {summary}. Blink confirmed.";
-                _logger.LogInformation("{Message}", passMessage);
-                progress?.Report("[ROI1][PASS]");
-                progress?.Report($"[ACK][PASS] LED ROI Detect - {passMessage}");
-                return new TestStepResult
-                {
-                    StepName = "LED ROI Detect",
-                    IsPassed = true,
-                    Message = $"[ACK][PASS] LED ROI Detect - {passMessage}",
-                };
-            }
-
-            try
-            {
-                await Task.Delay(pollDelay, timeoutCts.Token).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException)
-            {
-                break;
+                if (offFrames.All(count => count == ButtonOffFrames))
+                    return Result(true, lastSummary);
             }
         }
-
-        var failMessage = $"[ACK][FAIL] LED ROI Detect - khong thay dung ROI1=Blue, ROI2=Yellow, ROI3=Red va trang thai blink trong {timeout.TotalSeconds:0.#}s. {BuildMissingButtonRoiColors(detectedByRoi)} {BuildMissingButtonBlinkStates(blinkOffAfterOnByRoi)}";
-        progress?.Report(failMessage);
-        return new TestStepResult
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested && deadline.IsCancellationRequested)
         {
-            StepName = "LED ROI Detect",
-            IsPassed = false,
-            Message = failMessage,
-        };
-    }
-
-    private async Task<TestStepResult> DetectButtonRoi3RedCoreAsync(
-        RoiRegion roi,
-        IReadOnlyList<RoiRegion>? buttonRois,
-        TimeSpan timeout,
-        TimeSpan pollDelay,
-        IProgress<string>? progress,
-        CancellationToken ct)
-    {
-        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeoutCts.CancelAfter(timeout);
-
-        string? lastSummary = null;
-        var previousRed = false;
-        var redBlinkCount = 0;
-        const int requiredRedBlinkCount = 1;
-
-        while (!timeoutCts.IsCancellationRequested)
+            // Report the last ROI states at timeout.
+        }
+        finally
         {
-            using var frame = await _cameraPreview.CaptureFrameAsync().ConfigureAwait(false);
-            var rois = ResolveButtonRois(frame, roi, buttonRois);
-            if (rois.Count < 3 || rois[2].Width <= 0 || rois[2].Height <= 0)
-            {
-                return new TestStepResult
-                {
-                    StepName = "Button ROI3 Red Detect",
-                    IsPassed = false,
-                    Message = "ROI3 button nam ngoai khung anh.",
-                };
-            }
-
-            var roi3Colors = AnalyzeRoiColors(frame, rois[2], "button");
-            var currentRed = roi3Colors.HasFlag(LedColorFlags.Red);
-            if (currentRed && !previousRed)
-            {
-                redBlinkCount++;
-            }
-
-            previousRed = currentRed;
-
-            var summary = $"ROI3={FormatRoiColors(roi3Colors)} Blink={redBlinkCount}/{requiredRedBlinkCount}";
-            if (!string.Equals(summary, lastSummary, StringComparison.Ordinal))
-            {
-                lastSummary = summary;
-                progress?.Report($"[ROI] {summary}");
-            }
-
-            if (redBlinkCount >= requiredRedBlinkCount)
-            {
-                var passMessage = $"Button ROI3 Red Blink Detect: {summary}.";
-                _logger.LogInformation("{Message}", passMessage);
-                progress?.Report("[ROI3][PASS]");
-                progress?.Report($"[ACK][PASS] Button ROI3 Red Detect - {passMessage}");
-                return new TestStepResult
-                {
-                    StepName = "Button ROI3 Red Detect",
-                    IsPassed = true,
-                    Message = $"[ACK][PASS] Button ROI3 Red Detect - {passMessage}",
-                };
-            }
-
-            try
-            {
-                await Task.Delay(pollDelay, timeoutCts.Token).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException)
-            {
-                break;
-            }
+            _cameraPreview.RawFrameReady -= OnFrame;
         }
 
-        var failMessage = $"[ACK][FAIL] Button ROI3 Red Detect - khong thay ROI3=Red blink 1 lan trong {timeout.TotalSeconds:0.#}s. Blink={redBlinkCount}/{requiredRedBlinkCount}";
-        progress?.Report(failMessage);
-        return new TestStepResult
+        ct.ThrowIfCancellationRequested();
+        return Result(false, $"Timeout={timeout.TotalSeconds:0.#}s. {lastSummary ?? "Chua nhan anh nen hoac khung WDI hop le."}");
+
+        void OnFrame(object? sender, FrameReadyEventArgs frame)
         {
-            StepName = "Button ROI3 Red Detect",
-            IsPassed = false,
-            Message = failMessage,
+            if (!frames.Writer.TryWrite(frame))
+                Interlocked.Exchange(ref lostFrames, 1);
+        }
+
+        async Task<FrameReadyEventArgs> ReadNewFrameAsync()
+        {
+            FrameReadyEventArgs capture;
+            do
+            {
+                capture = await frames.Reader.ReadAsync(deadline.Token).ConfigureAwait(false);
+            }
+            while (capture.CaptureTimestamp <= lastTimestamp);
+
+            lastTimestamp = capture.CaptureTimestamp;
+            return capture;
+        }
+
+        static TestStepResult Result(bool passed, string detail) => new()
+        {
+            StepName = "WDI LED Detect",
+            IsPassed = passed,
+            Message = detail,
         };
     }
 
@@ -1387,17 +2158,17 @@ public sealed class LedDetectionService : ILedDetectionService
 
     }
 
-    private static IReadOnlyList<Rectangle> ResolveButtonRois(Bitmap frame, RoiRegion roi, IReadOnlyList<RoiRegion>? buttonRois)
+    private static IReadOnlyList<Rectangle> ResolveButtonRois(Size size, RoiRegion roi, IReadOnlyList<RoiRegion>? buttonRois)
     {
         if (buttonRois is { Count: >= 3 })
         {
             return buttonRois
                 .Take(3)
-                .Select(item => BoundRoi(frame, item))
+                .Select(item => BoundRoi(size, item))
                 .ToArray();
         }
 
-        return CreateButtonRois(BoundRoi(frame, roi), frame.Size);
+        return CreateButtonRois(BoundRoi(size, roi), size);
     }
 
     private static IReadOnlyList<Rectangle> ResolveBellRois(
@@ -1666,6 +2437,10 @@ public sealed class LedDetectionService : ILedDetectionService
         return Color.FromArgb(data[offset + 2], data[offset + 1], data[offset]);
     }
 
+    private static bool IsBrighterThan(Color pixel, Color background, int threshold)
+        => pixel.R - background.R > threshold || pixel.G - background.G > threshold ||
+           pixel.B - background.B > threshold;
+
     private readonly record struct BellColorMatch(int Matched, int Sampled, int Required, TimeSpan Elapsed);
 
     private static string BuildBestBellRoiMatchSummary(
@@ -1876,48 +2651,6 @@ public sealed class LedDetectionService : ILedDetectionService
         }
 
         return missing.Count == 0 ? "Missing=None" : $"Missing={string.Join(",", missing)}";
-    }
-
-    private static string BuildMissingButtonRoiColors(IReadOnlyList<LedColorFlags> detectedByRoi)
-    {
-        var missing = new List<string>();
-        if (!detectedByRoi[0].HasFlag(LedColorFlags.Blue))
-        {
-            missing.Add("ROI1=Blue");
-        }
-
-        if (!detectedByRoi[1].HasFlag(LedColorFlags.Yellow))
-        {
-            missing.Add("ROI2=Yellow");
-        }
-
-        if (!detectedByRoi[2].HasFlag(LedColorFlags.Red))
-        {
-            missing.Add("ROI3=Red");
-        }
-
-        return missing.Count == 0 ? "Missing=None" : $"Missing={string.Join(",", missing)}";
-    }
-
-    private static string BuildMissingButtonBlinkStates(IReadOnlyList<bool> blinkOffAfterOnByRoi)
-    {
-        var missing = new List<string>();
-        if (!blinkOffAfterOnByRoi[0])
-        {
-            missing.Add("ROI1=BlueBlink");
-        }
-
-        if (!blinkOffAfterOnByRoi[1])
-        {
-            missing.Add("ROI2=YellowBlink");
-        }
-
-        if (!blinkOffAfterOnByRoi[2])
-        {
-            missing.Add("ROI3=RedBlink");
-        }
-
-        return missing.Count == 0 ? "BlinkMissing=None" : $"BlinkMissing={string.Join(",", missing)}";
     }
 
     private static string FormatRoiColors(LedColorFlags result)
