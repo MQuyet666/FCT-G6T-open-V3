@@ -16,6 +16,8 @@ public class ButtonDeviceTestService : IButtonDeviceTestService
 {
     private static readonly TimeSpan ButtonBlinkTimeout = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan ButtonServoAckTimeout = TimeSpan.FromSeconds(3);
+    private const int ButtonServoReleaseAttempts = 2;
+    private bool _buttonServoNeedsRelease;
 
     private readonly int _g6tBaudRate;
     private readonly int _detectorBaudRate;
@@ -871,6 +873,11 @@ public class ButtonDeviceTestService : IButtonDeviceTestService
     {
         try
         {
+            if (_buttonServoNeedsRelease)
+            {
+                progress?.Report("[CLEANUP] Servo Up - thu nha lai truoc khi tat nguon.");
+                await ReleaseButtonServoAsync(line => progress?.Report(line)).ConfigureAwait(false);
+            }
             progress?.Report("[CLEANUP] FINAL: Gui cac lenh tat nguon, calib, uart (cho ACK)");
 
             var cleanupTimeout = TimeSpan.FromSeconds(2);
@@ -997,15 +1004,22 @@ public class ButtonDeviceTestService : IButtonDeviceTestService
         try
         {
             observationStop.CancelAfter(ButtonBlinkTimeout);
-            pressAck = await SendServoAsync(pressed: true, observationStop.Token).ConfigureAwait(false);
+            _buttonServoNeedsRelease = true;
+            pressAck = await SendButtonServoAsync(true, ReportServoLine, observationStop.Token).ConfigureAwait(false);
             if (pressAck)
                 await Task.WhenAny(firstBlink.Task, blinkCountTask).ConfigureAwait(false);
         }
         finally
         {
-            observationStop.Cancel();
-            // Give the release command its own ACK deadline after a failure, timeout or cancellation.
-            releaseAck = await SendServoAsync(pressed: false, CancellationToken.None).ConfigureAwait(false);
+            try
+            {
+                observationStop.Cancel();
+            }
+            finally
+            {
+                // Releasing has its own deadline even when the test was canceled.
+                releaseAck = await ReleaseButtonServoAsync(ReportServoLine).ConfigureAwait(false);
+            }
         }
 
         var blinkCount = await blinkCountTask.ConfigureAwait(false);
@@ -1031,41 +1045,59 @@ public class ButtonDeviceTestService : IButtonDeviceTestService
         results.Add(result);
         return result;
 
-        async Task<bool> SendServoAsync(bool pressed, CancellationToken token)
-        {
-            var action = pressed ? "Down" : "Up";
-            using var ackDeadline = CancellationTokenSource.CreateLinkedTokenSource(token);
-            ackDeadline.CancelAfter(ButtonServoAckTimeout);
-            try
-            {
-                var response = await _g6tAdapter.SetButtonServoAsync(
-                    pressed, ackDeadline.Token, onDiagnostic: pressed ? ReportServoLine : null).ConfigureAwait(false);
-                ackDeadline.Token.ThrowIfCancellationRequested();
-                ReportServoLine($"[TX][G6T] {ToHex(response.TxFrame)}");
-                ReportServoLine($"[RX][G6T] {ToHex(response.RxFrame)}");
-                var success = response.IsSuccess && response.CommandId == G6TCommandId.RelayOutput;
-                ReportServoLine($"[ACK][{(success ? "PASS" : "FAIL")}] Servo {action} - Status=0x{(byte)response.Status:X2}");
-                return success;
-            }
-            catch (OperationCanceledException) when (!token.IsCancellationRequested && ackDeadline.IsCancellationRequested)
-            {
-                ReportServoLine($"[ACK][FAIL] Servo {action} - timeout {ButtonServoAckTimeout.TotalSeconds:0.#}s");
-                return false;
-            }
-            catch (Exception ex) when (ex is OperationCanceledException or HardwareException or IOException or
-                InvalidOperationException or TimeoutException or UnauthorizedAccessException)
-            {
-                ReportServoLine($"[ACK][FAIL] Servo {action} - {ex.Message}");
-                return false;
-            }
-        }
-
         void ReportServoLine(string line)
         {
             frameLog.Add(line);
             progress?.Report(line);
         }
     }
+
+    private async Task<bool> ReleaseButtonServoAsync(Action<string> report)
+    {
+        for (var attempt = 1; attempt <= ButtonServoReleaseAttempts; attempt++)
+        {
+            report($"[STEP] Servo Up - lan {attempt}/{ButtonServoReleaseAttempts}.");
+            if (await SendButtonServoAsync(false, report, CancellationToken.None).ConfigureAwait(false))
+            {
+                _buttonServoNeedsRelease = false;
+                return true;
+            }
+            if (attempt < ButtonServoReleaseAttempts)
+                await Task.Delay(150).ConfigureAwait(false);
+        }
+        report("[WARN] Servo Up - chua nhan ACK nha hop le. Can kiem tra servo tren jig.");
+        return false;
+    }
+
+    private async Task<bool> SendButtonServoAsync(bool pressed, Action<string> report, CancellationToken token)
+    {
+        var action = pressed ? "Down" : "Up";
+        using var ackDeadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+        ackDeadline.CancelAfter(ButtonServoAckTimeout);
+        try
+        {
+            var response = await _g6tAdapter.SetButtonServoAsync(
+                pressed, ackDeadline.Token, onDiagnostic: report).ConfigureAwait(false);
+            ackDeadline.Token.ThrowIfCancellationRequested();
+            report($"[TX][G6T] {ToHex(response.TxFrame)}");
+            report($"[RX][G6T] {ToHex(response.RxFrame)}");
+            var success = response.IsSuccess && response.CommandId == G6TCommandId.RelayOutput;
+            report($"[ACK][{(success ? "PASS" : "FAIL")}] Servo {action} - Status=0x{(byte)response.Status:X2}");
+            return success;
+        }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested && ackDeadline.IsCancellationRequested)
+        {
+            report($"[ACK][FAIL] Servo {action} - timeout {ButtonServoAckTimeout.TotalSeconds:0.#}s");
+            return false;
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or HardwareException or IOException or
+            InvalidOperationException or TimeoutException or UnauthorizedAccessException)
+        {
+            report($"[ACK][FAIL] Servo {action} - {ex.Message}");
+            return false;
+        }
+    }
+
 
     private async Task<TestStepResult> ExecuteCommandStepAsync(
         string stepName,

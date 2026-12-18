@@ -3,7 +3,7 @@
   "WorkspaceRootPath": "D:\\EMIC\\Jig\\FCT_Roof\\FCT-G6T-open-V3\\",
   "Documents": [
     {
-      "AbsoluteMoniker": "D:0:0:{D0CEDBA4-F425-5CD6-FC5B-48F33534355E}|HardwareTestApp\\HardwareTestApp.csproj|D:\\EMIC\\Jig\\FCT_Roof\\FCT-G6T-open-V3\\hardwaretestapp\\src\\presentation\\controls\\camerapreviewcontrol.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}|Form",
+      "AbsoluteMoniker": "D:0:0:{D0CEDBA4-F425-5CD6-FC5B-48F33534355E}|HardwareTestApp\\HardwareTestApp.csproj|d:\\emic\\jig\\fct_roof\\fct-g6t-open-v3\\hardwaretestapp\\src\\presentation\\controls\\camerapreviewcontrol.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}|Form",
       "RelativeMoniker": "D:0:0:{D0CEDBA4-F425-5CD6-FC5B-48F33534355E}|HardwareTestApp\\HardwareTestApp.csproj|solutionrelative:hardwaretestapp\\src\\presentation\\controls\\camerapreviewcontrol.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}|Form"
     },
     {
@@ -318,8 +318,7 @@
               "RelativeToolTip": "HardwareTestApp\\HardwareTestApp.csproj",
               "ViewState": "AgIAAAAAAAAAAAAAAAAAABEAAAA6AAAAAAAAAA==",
               "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000758|",
-              "WhenOpened": "2026-04-18T02:20:49.083Z",
-              "EditorCaption": ""
+              "WhenOpened": "2026-04-18T02:20:49.083Z"
             },
             {
               "$type": "Document",
@@ -817,8 +816,7 @@
               "RelativeToolTip": "HardwareTestApp\\src\\Presentation\\Controls\\CameraPreviewControl.cs",
               "ViewState": "AgIAAG8AAAAAAAAAAIBJwAcAAAAVAAAAAAAAAA==",
               "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000738|",
-              "WhenOpened": "2026-04-18T04:38:48.166Z",
-              "EditorCaption": ""
+              "WhenOpened": "2026-04-18T04:38:48.166Z"
             },
             {
               "$type": "Document",
@@ -913,8 +911,7 @@
               "ToolTip": "D:\\EMIC\\Jig\\FCT_Roof\\FCT-G6T-open-V3\\HardwareTestApp\\src\\Presentation\\Forms\\Mainform.cs [Design]",
               "RelativeToolTip": "HardwareTestApp\\src\\Presentation\\Forms\\Mainform.cs [Design]",
               "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000738|",
-              "WhenOpened": "2026-04-20T01:31:43.467Z",
-              "EditorCaption": " [Design]"
+              "WhenOpened": "2026-04-20T01:31:43.467Z"
             },
             {
               "$type": "Document",

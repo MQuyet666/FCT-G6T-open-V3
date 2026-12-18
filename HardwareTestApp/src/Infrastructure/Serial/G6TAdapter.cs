@@ -468,7 +468,7 @@ public class G6TAdapter : IG6TAdapter
                 throw new DomainHardwareException($"G6T COM {portName} hardware error while sending frame.", ex);
             }
 
-            onDiagnostic?.Invoke($"[TRACE] Servo Down TX [{portName}] - Da ghi {frame.Length} byte: {BytesToHex(frame)}");
+            onDiagnostic?.Invoke($"[TRACE] Servo TX [{portName}] - Da ghi {frame.Length} byte: {BytesToHex(frame)}");
             using var attemptCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             attemptCts.CancelAfter(_frameAckTimeout);
             ReportRx($"Bat dau cho ACK 0x{(byte)expectedCommandId:X2}.");
@@ -551,7 +551,7 @@ public class G6TAdapter : IG6TAdapter
         ReportRxSummary();
         throw lastException ?? new TimeoutException(timeoutMsg);
 
-        void ReportRx(string message) => onDiagnostic?.Invoke($"[TRACE] Servo Down RX [{portName}] - {message}");
+        void ReportRx(string message) => onDiagnostic?.Invoke($"[TRACE] Servo RX [{portName}] - {message}");
 
         void ReportRejected(Exception error)
         {
